@@ -36,20 +36,27 @@ function ResourcePicker({ side, counts, max, blocked, onChange, locked }: {
           aria-label={`增加${label}${RESOURCE_LABEL[resource]}`} disabled={locked || blocked[resource] > 0 || amount >= limit}
           onClick={() => onChange({ ...counts, [resource]: amount + 1 })}>
           <ResourceImage resource={resource} /><span>{RESOURCE_LABEL[resource]}</span>
-          {amount > 0 && <strong>×{amount}</strong>}
         </button>;
       })}
     </div>
-    {RESOURCES.filter(resource => counts[resource] > 0).map(resource => {
-      const limit = typeof max === "number" ? max : max[resource];
-      return <div className="market-quantity" key={resource}>
-        <label>{RESOURCE_LABEL[resource]}<input type="number" inputMode="numeric" aria-label={`${label}${RESOURCE_LABEL[resource]}数量`}
-          min={0} max={limit} value={counts[resource]} disabled={locked}
-          onChange={e => onChange({ ...counts, [resource]: Math.max(0, Math.min(limit, Math.trunc(Number(e.target.value) || 0))) })} /></label>
-        <button type="button" aria-label={`减少${label}${RESOURCE_LABEL[resource]}`} disabled={locked}
-          onClick={() => onChange({ ...counts, [resource]: counts[resource] - 1 })}>−</button>
-      </div>;
-    })}
+    <div className="market-quantities">
+      {RESOURCES.filter(resource => counts[resource] > 0).map(resource => {
+        const limit = typeof max === "number" ? max : max[resource];
+        const id = `market-${side}-${resource}`;
+        const name = RESOURCE_LABEL[resource];
+        const amount = counts[resource];
+        return <div className="market-quantity" key={resource}>
+          <label htmlFor={id}>{name}</label>
+          <button type="button" aria-label={`减少${label}${name}`} disabled={locked}
+            onClick={() => onChange({ ...counts, [resource]: amount - 1 })}>−</button>
+          <input id={id} type="number" inputMode="numeric" aria-label={`${label}${name}数量`}
+            min={0} max={limit} value={amount} disabled={locked}
+            onChange={e => onChange({ ...counts, [resource]: Math.max(0, Math.min(limit, Math.trunc(Number(e.target.value) || 0))) })} />
+          <button type="button" aria-label={`再${label}一张${name}`} disabled={locked || blocked[resource] > 0 || amount >= limit}
+            onClick={() => onChange({ ...counts, [resource]: amount + 1 })}>+</button>
+        </div>;
+      })}
+    </div>
   </fieldset>;
 }
 
@@ -140,13 +147,16 @@ function Listing({ offer, view, locked, send }: Controls & { offer: MarketOffer 
   </section>;
 }
 
-export function TableMarket(props: Controls) {
+export function TableMarket({ expanded, ...props }: Controls & { expanded: boolean }) {
   const { view } = props;
   const offer = view.you.marketOffer;
   if (offer) return <Listing key={offer.id} {...props} offer={offer} />;
   if (!view.you.actions.canTrade) return null;
-  return <details className="table-market private-panel" id="table-market"><summary className="market-header">
-    <h2>全桌集市</h2><span>发起报价</span></summary>
+  return <details open={expanded || undefined} className="table-market private-panel" id="table-market">
+    <summary className="market-header" tabIndex={expanded ? -1 : undefined}
+      onClick={expanded ? event => event.preventDefault() : undefined}>
+      <h2>全桌集市</h2><span>发起报价</span>
+    </summary>
     <OfferForm {...props} />
   </details>;
 }

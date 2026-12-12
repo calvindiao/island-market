@@ -127,20 +127,25 @@ test("production respects city yield, robber blocking and both forms of shortage
   const before = state.seats[0].hand.grain;
   const produced = send(state, 0, { type: "roll" }, roll);
   assert.equal(produced.seats[0].hand.grain - before, 3);
+  assert.deepEqual(produced.roll?.production?.tiles, [producing.id]);
   verifySupply(produced);
 
   state.robberTileId = producing.id;
-  assert.equal(send(state, 0, { type: "roll" }, input([die - 1, producing.number! - die - 1])).seats[0].hand.grain, before);
+  const blocked = send(state, 0, { type: "roll" }, input([die - 1, producing.number! - die - 1]));
+  assert.equal(blocked.seats[0].hand.grain, before);
+  assert.deepEqual(blocked.roll?.production?.tiles, []);
   state.robberTileId = state.map.robberStartTileId;
   give(state, 3, { grain: state.bank.grain - 1 });
   const short = send(state, 0, { type: "roll" }, input([die - 1, producing.number! - die - 1]));
   assert.equal(short.seats[0].hand.grain - before, 1);
+  assert.deepEqual(short.roll?.production?.tiles, [producing.id]);
   assert.equal(short.bank.grain, 0);
   state.buildings[c] = { seat: 1, kind: "settlement" };
   const shared = send(state, 0, { type: "roll" }, input([die - 1, producing.number! - die - 1]));
   assert.equal(shared.seats[0].hand.grain, before);
   assert.equal(shared.seats[1].hand.grain, state.seats[1].hand.grain);
   assert.equal(shared.bank.grain, 1);
+  assert.deepEqual(shared.roll?.production?.tiles, []);
   verifySupply(shared);
 });
 
@@ -148,6 +153,7 @@ test("seven freezes separate discard requests and robber theft is private to bot
   let state = opening();
   for (const seat of [1, 2] as const) give(state, seat, { wood: 9 - countCards(state.seats[seat].hand) });
   state = send(state, 0, { type: "roll" }, input([2, 3]));
+  assert.equal(state.roll?.production, undefined);
   assert.equal(state.phase, "discard");
   const { phaseId } = state;
   const first = state.discards[1]!;

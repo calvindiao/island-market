@@ -1,7 +1,7 @@
 import { createPortal } from "react-dom";
 import { useLayoutEffect, useRef, type CSSProperties, type RefObject } from "react";
 import type { DiceFaces } from "./IslandDiceScene";
-import { DICE_ROLL_MS } from "./IslandDiceTiming";
+import { DICE_ROLL_MS } from "../shared/islandTiming";
 import "./TableDiceThrow.css";
 
 // CSS cube for browsers without WebGL and players who chose 2D.

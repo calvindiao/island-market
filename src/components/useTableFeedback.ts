@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { View } from "../shared/model";
+import { HARVEST_MS } from "../shared/islandTiming";
 
 export interface PieceArrival {
   id: string;
@@ -8,7 +9,7 @@ export interface PieceArrival {
 
 export function useTableFeedback(view: View, syncKey: number) {
   const [piece, setPiece] = useState<PieceArrival>();
-  const [landed, setLanded] = useState<{ id: string; syncKey: number }>();
+  const [landed, setLanded] = useState<{ id: string; syncKey: number; started: number }>();
   const previous = useRef({ view, syncKey });
   useLayoutEffect(() => {
     const prior = previous.current;
@@ -31,9 +32,12 @@ export function useTableFeedback(view: View, syncKey: number) {
   }, [piece]);
   useEffect(() => {
     if (!landed) return;
-    const timer = window.setTimeout(() => setLanded(undefined), 1500);
+    const timer = window.setTimeout(() => setLanded(undefined), HARVEST_MS);
     return () => clearTimeout(timer);
   }, [landed]);
   const production = landed && landed.syncKey === syncKey && landed.id === view.roll?.id ? view.roll.production : undefined;
-  return { piece, production, onLanded: (id: string) => setLanded({ id, syncKey }) };
+  return {
+    piece, production, productionStart: production?.tiles.length ? landed?.started : undefined,
+    onLanded: (id: string) => setLanded({ id, syncKey, started: performance.now() }),
+  };
 }

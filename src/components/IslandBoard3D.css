@@ -93,6 +93,10 @@
 }
 
 .island-board3d__mark--number[data-hot="true"] { color: #9d2e23; }
+.island-board3d__mark--number[data-producing] {
+  background: linear-gradient(#fffbd5, #ffdb5d);
+  box-shadow: 0 0 0 2px #fff6be, 0 0 10px 3px #ffce31;
+}
 
 .island-board3d__pips {
   display: flex;

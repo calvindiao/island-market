@@ -21,6 +21,8 @@ node scripts/check-dice-browser.mjs
 
 六种地形、海岸石块、道路、村庄和带城墙的城市由第一个脚本生成。浏览器按地块坐标旋转地形及其盗贼落点。骰子的建模脚本生成圆角、凹陷的点阵、黄铜镶边和单点面的罗盘纹样。
 
+Blender 导出脚本把每个可动部件的旋转中心写入 glTF 的 `extras.pivot`，以 Y 轴向上。[IslandLife.ts](../src/components/IslandLife.ts) 用这些坐标驱动松树、羊群、庄稼和风车。[IslandHarvest.ts](../src/components/IslandHarvest.ts) 和 [HarvestProps.ts](../src/components/HarvestProps.ts) 生成出产时的临时三维模型，[HarvestSvg.tsx](../src/components/HarvestSvg.tsx) 绘制 2D 动画。两个视图都在骰子退场后，按房间发来的出产地块列表播放。
+
 [HarborScore.ts](../src/components/HarborScore.ts) 用 Web Audio 实时合成配乐、海浪与浮标铃声。右上角的音乐按钮控制这三层声音。[IslandDiceSound.ts](../src/components/IslandDiceSound.ts) 用衰减振动和滤波噪声合成碰撞声，可在骰盘内单独开关。原有音频文件保留给旧版使用。
 
 [DiceParticles.ts](../src/components/DiceParticles.ts) 用自定义着色器绘制摇骰和落地时的粒子。[IslandClouds.worker.ts](../src/components/IslandClouds.worker.ts) 在后台对三维噪声密度和光照进行积分。棋盘视角固定，四组云层投影可重复使用，在海面缓慢漂移。浏览器不支持后台画布时跳过云层。

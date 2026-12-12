@@ -51,7 +51,9 @@ When placing an opening village on a phone, tap **选择路口** to preview a si
 
 Tap the dice tray or the **掷骰子** button to roll immediately. Hold either one and move your finger or mouse to keep shaking. Release to roll, or press Escape to cancel a drag. The other seats and the shared screen can see the shake. The server determines the result only on release. Reduced motion skips the animation.
 
-Switch the board to **3D** to see the miniature island and clouds. Turn on **音乐** for a synthesized melody, waves and a distant buoy bell. The dice tray has its own sound switch.
+Switch the board to **3D** to see sheep grazing, windmills turning and waves washing ashore. After a roll, watch the tiles that paid out. A lamb hops into the pasture, a tree falls, wheat is bundled, crystals break loose or bricks stack up. The 2D board shows lighter animations. With reduced motion enabled, both boards highlight the producing tiles.
+
+Turn on **音乐** for a synthesized melody, waves and a distant buoy bell. The dice tray has its own sound switch.
 
 Reopening the same room in the same browser restores your seat. Save a one-time recovery code from the room menu before switching devices or clearing site data.
 

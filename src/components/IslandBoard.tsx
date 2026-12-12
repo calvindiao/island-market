@@ -2,6 +2,7 @@ import { Component, lazy, Suspense, useCallback, useId, useMemo, useRef, useStat
 import type { ComponentType, KeyboardEvent, PointerEvent, ReactNode } from "react";
 import "./IslandBoard.css";
 import { BoardResetButton } from "./BoardResetButton";
+import { HarvestSvg } from "./HarvestSvg";
 import { useBoardCamera } from "./IslandBoardCamera";
 import type { PieceArrival } from "./useTableFeedback";
 import { geometry, screenPoint, tileCenter, tileCorners } from "../shared/maps";
@@ -19,6 +20,7 @@ export interface BoardChoices {
 interface BoardProps {
   piece?: PieceArrival;
   producing?: string[];
+  productionStart?: number;
   map: IslandMap;
   buildings: Record<string, Building>;
   roads: Record<string, SeatId>;
@@ -135,7 +137,7 @@ export function IslandBoard(props: BoardProps & { highlightNumber?: number; allo
   </div>;
 }
 
-function IslandBoardSvg({ map, buildings, roads, robberTileId, choices, onPick, piece, producing, highlightNumber, modeToggle, showZoom = true, previewSite }:
+function IslandBoardSvg({ map, buildings, roads, robberTileId, choices, onPick, piece, producing, productionStart, highlightNumber, modeToggle, showZoom = true, previewSite }:
   BoardProps & { highlightNumber?: number; modeToggle?: ReactNode; showZoom?: boolean; previewSite?: string }) {
   const board = geometry(map);
   const water = useId();
@@ -252,7 +254,9 @@ function IslandBoardSvg({ map, buildings, roads, robberTileId, choices, onPick, 
         const isRobber = tile.id === robberTileId;
         const pickable = tileOptions.has(tile.id);
         const number = tile.number;
-        const produced = producing?.includes(tile.id) || (number !== null && number === highlightNumber && !isRobber);
+        const harvesting = producing?.includes(tile.id) && !isRobber;
+        const produced = harvesting || (number !== null && number === highlightNumber && !isRobber);
+        const artwork = `${SVG_ROOT}/board/${TILE_SVG[tile.terrain]}.svg`;
         const pips = probabilityDots(number);
         const ink = number === 6 || number === 8 ? "#c33220" : "#13374b";
         return <g key={tile.id} data-tile-id={tile.id} data-pickable={pickable || undefined}
@@ -263,10 +267,12 @@ function IslandBoardSvg({ map, buildings, roads, robberTileId, choices, onPick, 
           onKeyDown={pickable ? (event) => onActivate(event, () => onPick("tile", tile.id)) : undefined}>
           <title>{labelForTile(tile)}{isRobber ? "，盗贼所在" : ""}</title>
           <polygon points={polygon} fill={LAND_COLOR[tile.terrain]} />
-          <image href={`${SVG_ROOT}/board/${TILE_SVG[tile.terrain]}.svg`}
+          <image href={artwork}
             x={cx - 60 / 55} y={cy - 60 / 55} width={120 / 55} height={120 / 55} pointerEvents="none" />
           <polygon points={polygon} pointerEvents="none" fill="none" stroke="#fff1cc" strokeWidth=".047" strokeLinejoin="round" />
           {produced && <polygon className="producing-tile" points={polygon} fill="#ffea7a44" stroke="#ffe47b" strokeWidth=".086" pointerEvents="none" />}
+          {harvesting && tile.terrain !== "desert" &&
+            <HarvestSvg x={cx} y={cy} resource={tile.terrain} artwork={artwork} started={productionStart} />}
           {number !== null && <g className="tile-token" transform={`translate(${cx} ${cy + .285})`} pointerEvents="none" fill={ink}>
             <circle cy=".043" r=".38" fill="#183a40" opacity=".5" />
             <circle r=".374" fill={produced ? "#ffea6b" : "#fff9e8"} stroke="#55472c" strokeOpacity=".55" strokeWidth=".019" />

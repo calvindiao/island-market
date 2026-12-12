@@ -5,7 +5,7 @@ import {
 } from "three";
 import { diceParticles } from "./DiceParticles";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
-import { DICE_ROLL_MS, FINAL_TAP_MS, FIRST_LANDING_MS, SECOND_LANDING_MS, SHAKE_MS } from "./IslandDiceTiming";
+import { DICE_ROLL_MS, FINAL_TAP_MS, FIRST_LANDING_MS, SECOND_LANDING_MS, SHAKE_MS } from "../shared/islandTiming";
 
 export type DiceFaces = [number, number];
 export interface DiceScene {

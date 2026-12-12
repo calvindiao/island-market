@@ -20,6 +20,7 @@ export interface IslandBoard3DProps {
   toolbar?: ReactNode;
   piece?: import("./useTableFeedback").PieceArrival;
   producing?: string[];
+  productionStart?: number;
   buildings: Readonly<Record<string, { seat: number; kind: "settlement" | "city" }>>;
   roads: Readonly<Record<string, number>>;
   robberTileId: string;
@@ -135,6 +136,17 @@ export default function IslandBoard3D(props: IslandBoard3DProps) {
     let overlaysDirty = true;
     let detailZoom = 1;
     let detailTimer = 0;
+    let animationTimer = 0;
+    let visible = true;
+    let lastShadow = 0;
+    const motion = matchMedia("(prefers-reduced-motion: reduce)");
+    const visibility = new IntersectionObserver(([entry]) => {
+      visible = entry.isIntersecting;
+      draw();
+    });
+    visibility.observe(viewport);
+    document.addEventListener("visibilitychange", draw, { signal: controller.signal });
+    motion.addEventListener("change", () => { sceneDirty = true; draw(); }, { signal: controller.signal });
     let resizeClouds: (() => void) | undefined;
     setStatus("loading");
     setDisplay(null);
@@ -147,6 +159,8 @@ export default function IslandBoard3D(props: IslandBoard3DProps) {
       controller.abort();
       cancelAnimationFrame(frame);
       window.clearTimeout(detailTimer);
+      window.clearTimeout(animationTimer);
+      visibility.disconnect();
       observer?.disconnect();
       viewport.removeEventListener("wheel", wheel);
       const canvas = renderer?.domElement;
@@ -170,10 +184,11 @@ export default function IslandBoard3D(props: IslandBoard3DProps) {
 
     function draw() {
       if (stopped || frame || !runtime.current) return;
-      frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(now => {
         frame = 0;
+        window.clearTimeout(animationTimer);
         const current = runtime.current;
-        if (!renderer || !current || !layer.current) return;
+        if (!renderer || !current || !layer.current || !visible || document.hidden) return;
         const { clientWidth: width, clientHeight: height } = viewport;
         if (!width || !height) return;
         try {
@@ -186,8 +201,7 @@ export default function IslandBoard3D(props: IslandBoard3DProps) {
             detailZoom = view.magnification;
             overlaysDirty = true;
           }
-          // Keep labels and picking at native resolution. Render the whole island once, then let
-          // the compositor move it during gestures. Refine the texture only after the camera rests.
+          // Reuse the last island frame throughout a pan or pinch. Refine only at rest.
           const pixelRatio = Math.min(Math.min(window.devicePixelRatio || 1, 1.75) * detailZoom,
             3, Math.sqrt(2_000_000 / (width * height)));
           if (resized || pixelRatio !== dpr) {
@@ -197,10 +211,28 @@ export default function IslandBoard3D(props: IslandBoard3DProps) {
             sceneDirty = true;
           }
           host.style.transform = layer.current.style.transform = view.canvasTransform;
-          const moving = current.board.animatePiece(performance.now());
-          if (sceneDirty || moving) renderer.render(current.board.scene, fullView.camera);
+          const moving = current.board.animatePiece(now);
+          // Leave the GPU to the full-screen dice while they cover the island.
+          const covered = !!document.querySelector(".table-throw");
+          const animate = !motion.matches && !detailTimer && !covered;
+          let harvesting = false;
+          if (sceneDirty || moving || animate) {
+            const { productionStart, producing } = latest.current;
+            const life = current.board.animateIsland(motion.matches ? 0 : now,
+              motion.matches ? undefined : productionStart, producing);
+            harvesting = life.harvesting;
+            if (life.changed || (harvesting && now - lastShadow > 100)) {
+              renderer.shadowMap.needsUpdate = true;
+              lastShadow = now;
+            }
+            renderer.render(current.board.scene, fullView.camera);
+          }
           sceneDirty = moving;
           if (moving) draw();
+          else if (!motion.matches && !detailTimer) {
+            // Water and grazing need fewer frames than the short harvest sequences.
+            animationTimer = window.setTimeout(draw, covered ? 250 : harvesting ? 24 : 65);
+          }
           if (overlaysDirty) {
             projectOverlays(current, layer.current);
             overlaysDirty = false;
@@ -215,6 +247,7 @@ export default function IslandBoard3D(props: IslandBoard3DProps) {
       viewport.dataset.zoomed = String((runtime.current?.board.view.magnification ?? 1) > 1);
       draw();
       window.clearTimeout(detailTimer);
+      detailTimer = 0;
       // A full-map reset ends the gesture. Restore the native resolution in
       // the same frame, even if a previous pinch had queued a detail pass.
       if (reset) {
@@ -223,6 +256,7 @@ export default function IslandBoard3D(props: IslandBoard3DProps) {
         return;
       }
       detailTimer = window.setTimeout(() => {
+        detailTimer = 0;
         const current = runtime.current;
         if (!current) return;
         const zoom = current.board.view.magnification;
@@ -300,6 +334,7 @@ export default function IslandBoard3D(props: IslandBoard3DProps) {
   }, [buildings, roads, robberTileId, props.piece, choices?.vertices, choices?.edges, choices?.tiles, canPick]);
 
   useLayoutEffect(() => { runtime.current?.refreshOverlays(); }, [display, alternatives]);
+  useLayoutEffect(() => { runtime.current?.draw(); }, [props.productionStart]);
 
   function choose(target: PickTarget) {
     if (!runtime.current?.display.targets.some((candidate) => candidate.key === target.key)) return;

@@ -1,4 +1,5 @@
 import { isPractice, nextComputerSeat, playComputer } from "../game/practice";
+import { DICE_ROLL_MS, RESULT_HOLD_MS, HARVEST_MS } from "../shared/islandTiming";
 import { DurableObject } from "cloudflare:workers";
 import type { ActiveGame, GameSnapshot, RoomSetup } from "../platform/contracts";
 import { createGame, isUnsupportedSnapshot, restoreGame } from "../platform/games";
@@ -483,7 +484,16 @@ export class IslandRoom extends DurableObject<Env> {
     if (isPractice(state)) {
       this.sql.exec("DELETE FROM computer_turn");
       if (nextComputerSeat(state) !== null) {
-        const due = now + (kind === "roll" ? 1250 : 580);
+        let due = now + (kind === "roll" ? 1250 : 580);
+        // A quick end-turn can otherwise let the next bot's throw cancel the
+        // current one. Count any intervening moves towards the display time.
+        if (state.phase === "roll" && state.roll) {
+          const last = this.sql.exec<{ at: number }>(
+            "SELECT at FROM events WHERE kind = 'roll' ORDER BY version DESC LIMIT 1",
+          ).toArray()[0];
+          const harvest = state.roll.production?.tiles.length ? HARVEST_MS : 0;
+          if (last) due = Math.max(due, last.at + DICE_ROLL_MS + RESULT_HOLD_MS + harvest);
+        }
         this.sql.exec("INSERT INTO computer_turn (singleton, version, due_at) VALUES (1, ?, ?)", state.version, due);
         await this.ctx.storage.setAlarm(due);
         return;

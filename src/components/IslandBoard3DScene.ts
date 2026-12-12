@@ -6,6 +6,7 @@ import type { Resource, Terrain, Tile } from "../shared/model";
 import { ModelInstances, TERRAIN_MODELS } from "./IslandBoard3DModels";
 import type { IslandModels, ModelName, Placement, TerrainAnchors } from "./IslandBoard3DModels";
 import type { IslandBoard3DProps } from "./IslandBoard3D";
+import { createIslandLife, type Plot } from "./IslandLife";
 
 export type PickKind = "vertex" | "edge" | "tile";
 export interface ScreenPoint { x: number; y: number }
@@ -112,6 +113,7 @@ function createBeach(edges: Border[], vertices: Map<string, Junction>, tiles: Ma
   const colors: number[] = [];
   const positions: number[] = [];
   const indices: number[] = [];
+  const waves: { index: number; x: number; z: number; phase: number }[] = [];
   for (const { ends: [a, b] } of edges) {
     const start = vertices.get(a)!.point;
     const end = vertices.get(b)!.point;
@@ -123,6 +125,11 @@ function createBeach(edges: Border[], vertices: Map<string, Junction>, tiles: Ma
       for (const [row, { width, height, rgb, alpha }] of strips.entries()) {
         const i = positions.length / 3;
         const offset = width + swell * Math.min(1, width * 6);
+        if (row >= 2 && row <= 6) {
+          // The shared endpoints of adjacent shores must move together.
+          const weight = [.018, .018, .028, .034, .039][row - 2];
+          waves.push({ index: i, x: direction.x * weight, z: direction.z * weight, phase: point.x * 4 + point.z * 2.8 });
+        }
         positions.push(point.x + direction.x * offset, height, point.z + direction.z * offset);
         colors.push(rgb.r, rgb.g, rgb.b, alpha);
         if (!step || !row) continue;
@@ -132,12 +139,22 @@ function createBeach(edges: Border[], vertices: Map<string, Junction>, tiles: Ma
     }
   }
   const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  const surface = new THREE.Float32BufferAttribute(positions, 3).setUsage(THREE.DynamicDrawUsage);
+  geometry.setAttribute("position", surface);
   geometry.setAttribute("color", new THREE.Float32BufferAttribute(colors, 4));
   geometry.setIndex(indices);
-  return new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({
+  const mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({
     vertexColors: true, side: THREE.DoubleSide, toneMapped: false, transparent: true, forceSinglePass: true,
   }));
+  function tide(seconds: number) {
+    for (const { index, x, z, phase } of waves) {
+      const amount = Math.sin(seconds * 2.5 + phase) + .32 * Math.sin(seconds * 4.6 - phase);
+      surface.setX(index, positions[index * 3] + amount * x);
+      surface.setZ(index, positions[index * 3 + 2] + amount * z);
+    }
+    surface.needsUpdate = true;
+  }
+  return { mesh, tide };
 }
 
 export class IslandBoardView {
@@ -268,6 +285,7 @@ export function createIslandBoardScene(map: IslandBoard3DProps["map"], models: I
   const batches: ModelInstances[] = [];
   const staticMarks: BoardMark[] = [];
   const placements = new Map<ModelName, Placement[]>();
+  const plots: Plot[] = [];
   const tiles = new Map<string, Land>();
   const vertices = new Map<string, Junction>();
   const edges = new Map<string, Border>();
@@ -285,6 +303,7 @@ export function createIslandBoardScene(map: IslandBoard3DProps["map"], models: I
     const list = placements.get(name) ?? [];
     list.push({ point, angle });
     placements.set(name, list);
+    return list.length - 1;
   }
 
   function anchor(name: ModelName, node: string) {
@@ -325,7 +344,8 @@ export function createIslandBoardScene(map: IslandBoard3DProps["map"], models: I
       edges.set(edgeId, edge);
     }
     add("hex_base", worldPoint(tileCenter(tile), 0));
-    add(TERRAIN_MODELS[tile.terrain], point, angle);
+    const index = add(TERRAIN_MODELS[tile.terrain], point, angle);
+    if (tile.terrain !== "desert") plots.push({ id: tile.id, terrain: tile.terrain, point, angle, index });
     if (tile.number !== null) {
       add("number_token", numberPoint);
       staticMarks.push({
@@ -339,7 +359,7 @@ export function createIslandBoardScene(map: IslandBoard3DProps["map"], models: I
   for (const { point } of vertices.values()) fit.push(point, positionAbove(point, 0.48));
 
   const coast = [...edges.values()].filter(edge => edge.tileIds.length === 1);
-  const beach = createBeach(coast, vertices, tiles);
+  const { mesh: beach, tide } = createBeach(coast, vertices, tiles);
   scene.add(beach);
   for (const edge of coast) {
     const tile = tiles.get(edge.tileIds[0])!;
@@ -377,6 +397,7 @@ export function createIslandBoardScene(map: IslandBoard3DProps["map"], models: I
   }
 
   const sea = model("sea_surface").clone(true);
+  let water: THREE.Texture | undefined;
   sea.position.y = -0.03;
   sea.scale.set(6, 1, 6);
   sea.traverse((object) => {
@@ -384,6 +405,7 @@ export function createIslandBoardScene(map: IslandBoard3DProps["map"], models: I
     object.receiveShadow = true;
     const texture = object.material.map;
     if (texture) {
+      water = texture;
       texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
       texture.repeat.set(6, 6);
     }
@@ -419,7 +441,20 @@ export function createIslandBoardScene(map: IslandBoard3DProps["map"], models: I
     return batch;
   }
 
-  for (const [name, list] of placements) makeBatch(name, list.length, false).set(list);
+  const terrainBatches = new Map<Resource, ModelInstances>();
+  for (const [name, list] of placements) {
+    const batch = makeBatch(name, list.length, false);
+    batch.set(list);
+    const terrain = plots.find(plot => TERRAIN_MODELS[plot.terrain] === name)?.terrain;
+    if (terrain) terrainBatches.set(terrain, batch);
+  }
+  const life = createIslandLife(scene, plots, terrainBatches);
+  function animateIsland(now: number, started?: number, producing?: readonly string[]) {
+    const seconds = now / 1000;
+    water?.offset.set(seconds * .005, seconds * .012 + .003 * Math.sin(seconds * 2));
+    tide(seconds);
+    return life.update(now, started, producing);
+  }
   const villages = makeBatch("village", vertices.size, true);
   const cities = makeBatch("city", vertices.size, true);
   const roads = makeBatch("road", edges.size, true);
@@ -536,6 +571,7 @@ export function createIslandBoardScene(map: IslandBoard3DProps["map"], models: I
   }
 
   function dispose() {
+    life.dispose();
     for (const batch of batches) batch.dispose();
     beach.geometry.dispose();
     beach.material.dispose();
@@ -552,7 +588,7 @@ export function createIslandBoardScene(map: IslandBoard3DProps["map"], models: I
 
   const coastline = coast.flatMap(edge => [edge.point, vertices.get(edge.ends[0])!.point, vertices.get(edge.ends[1])!.point]);
   const ports = staticMarks.filter(mark => mark.kind === "port").map(mark => mark.point);
-  return { scene, view: new IslandBoardView(fit), fullView: new IslandBoardView(fit), coastline, ports, setState, animatePiece, dispose };
+  return { scene, view: new IslandBoardView(fit), fullView: new IslandBoardView(fit), coastline, ports, setState, animatePiece, animateIsland, dispose };
 }
 
 export type IslandBoardScene = ReturnType<typeof createIslandBoardScene>;

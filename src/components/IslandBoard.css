@@ -69,9 +69,78 @@
 .nearby-choices button:last-child { justify-content: center; background: transparent; }
 
 .placed-site { fill: none; stroke: #fff4bc; stroke-width: .075; }
+.tile-harvest { display: none; }
 @media (prefers-reduced-motion: no-preference) {
   .placed-site { transform-box: fill-box; transform-origin: center; animation: mark-placement 480ms ease-out both; }
   @keyframes mark-placement { from { transform: scale(.85); } to { opacity: .2; transform: scale(1.85); } }
+
+  .tile-harvest { display: inline; animation: harvest-scene 2.3s ease-in-out both; }
+  .harvest-lamb { animation: lamb-hop 1.6s ease-in-out both; }
+  .harvest-heart { animation: lamb-heart .88s 1.19s ease-out both; }
+  .harvest-swing { animation: tool-strike .85s ease-in both; }
+  .harvest-fir { animation: fir-fall 1.05s .55s ease-in both; }
+  .harvest-log { animation: timber-roll .8s 1s ease-in-out both; }
+  .harvest-crystal, .harvest-tie { animation: harvest-pop .55s .6s ease-out both; }
+  .harvest-ear { animation: gather-grain .92s ease-in-out both; }
+  .harvest-brick { animation: stack-bricks .57s ease-in both; }
+  .harvest-sparks { animation: harvest-sparks .7s .55s ease-out both; }
+  .tile-harvest[data-resource="brick"] .harvest-sparks { animation-delay: 1s; }
+}
+@keyframes harvest-scene {
+  0%, 100% { opacity: 0; }
+  6%, 83% { opacity: 1; }
+}
+@keyframes lamb-hop {
+  0% { transform: translate(22px, -18px) scale(0); }
+  28% { transform: translate(4px, -29px) rotate(13deg); }
+  52%, 81% { transform: scale(1.08, .86); }
+  67% { transform: translateY(-9px) rotate(-9deg); }
+  100% { transform: none; }
+}
+@keyframes lamb-heart {
+  0% { opacity: 0; transform: translateY(5px); }
+  25%, 67% { opacity: 1; }
+  100% { opacity: 0; transform: translateY(-4px); }
+}
+@keyframes tool-strike {
+  0%, 100% { opacity: 0; transform: rotate(-32deg); }
+  30% { opacity: 1; transform: rotate(-56deg); }
+  64%, 73% { opacity: 1; transform: none; }
+}
+@keyframes fir-fall {
+  0% { transform: none; }
+  12% { transform: rotate(-9deg); }
+  54% { transform: rotate(71deg) scale(.91); }
+  64% { transform: rotate(60deg) scale(.89); }
+  100% { transform: translateX(27px) rotate(76deg) scale(0); }
+}
+@keyframes timber-roll {
+  0% { transform: translate(-14px, -16px) rotate(-90deg) scale(0); }
+  45% { transform: translate(-7px, -23px) rotate(-38deg); }
+  80% { transform: scale(1, .9); }
+  100% { transform: none; }
+}
+@keyframes harvest-pop {
+  0% { transform: scale(0); }
+  65% { transform: scale(1.1); }
+  100% { transform: none; }
+}
+@keyframes harvest-sparks {
+  0% { transform: scale(.12); opacity: 0; }
+  38% { opacity: 1; }
+  100% { transform: scale(1.04); opacity: 0; }
+}
+@keyframes gather-grain {
+  0% { transform: translateX(9px) rotate(29deg) scale(.82); }
+  47% { transform: translateX(9px) rotate(57deg) scale(.77); }
+  85% { transform: translateX(9px) rotate(9deg) scale(.77); }
+  100% { transform: translateX(9px) rotate(19deg) scale(.78); }
+}
+@keyframes stack-bricks {
+  0% { transform: translate(9px, -8px) scale(0); }
+  42% { transform: translate(2px, -7px) scale(.86); }
+  68%, 100% { transform: none; }
+  80% { transform: translateY(-3px); }
 }
 
 @media (orientation: landscape) and (max-height: 550px) {

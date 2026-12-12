@@ -69,6 +69,17 @@ try {
   await page.locator(".island-svg").waitFor();
   assert.equal(requests.filter((request) => /\/src\/components\/IslandBoard3D\.tsx|\.glb$|anchors\.json$/.test(request)).length, 0);
   const svg = page.locator(".island-svg");
+  const rewards = ["wood", "wool", "grain", "ore", "brick"];
+  const earning = rewards.map(resource => map.tiles.find(tile => tile.terrain === resource).id);
+  await page.evaluate(ids => window.harvest(ids), earning);
+  await expect(svg.locator(".tile-harvest")).toHaveCount(5);
+  for (const [i, id] of earning.entries()) {
+    await expect(svg.locator(`[data-tile-id="${id}"] .tile-harvest`)).toHaveAttribute("data-resource", rewards[i]);
+  }
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect(svg.locator(".tile-harvest").first()).toBeHidden();
+  await page.evaluate(() => window.harvest([]));
+  await page.emulateMedia({ reducedMotion: "no-preference" });
   const svgVertex = id => svg.locator(`[data-vertex-id="${id}"]`);
   const readBox = () => svg.getAttribute("viewBox");
   const fullBox = await readBox();
@@ -182,10 +193,22 @@ try {
   for (const port of map.ports) assert.equal(await page.locator(mark(`port:${port.tileId}:${port.side}`)).innerText(), `${port.ratio}∶1`);
   const width = await page.locator(canvas).evaluate((element) => [element.width, element.clientWidth]);
   assert(width[1] <= 360 && width[0] <= width[1] * 1.75);
-  const idleDraws = await page.evaluate(() => window.boardDraws);
-  assert(idleDraws > 0, "the original GLBs must have produced instanced WebGL draws");
+  const drawsSoFar = () => page.evaluate(() => window.boardDraws);
+  const ambient = await drawsSoFar();
+  assert(ambient > 0, "the original GLBs must have produced instanced WebGL draws");
+  await expect.poll(drawsSoFar).toBeGreaterThan(ambient);
+  await page.evaluate(ids => window.harvest(ids), earning);
+  await expect(page.locator("[data-producing]")).toHaveCount(5);
+  for (const id of earning) await expect(page.locator(mark("number:" + id))).toHaveAttribute("data-producing", "true");
   await frames(page);
-  assert.equal(await page.evaluate(() => window.boardDraws), idleDraws, "idle board must not keep drawing");
+  await page.evaluate(() => window.harvest([]));
+  await expect(page.locator("[data-producing]")).toHaveCount(0);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await frames(page);
+  const idleDraws = await drawsSoFar();
+  await page.waitForTimeout(300);
+  assert.equal(await drawsSoFar(), idleDraws, "a reduced-motion board must stop ambient rendering");
+  await page.emulateMedia({ reducedMotion: "no-preference" });
 
   const west = await center(page.locator(mark("number:t:0,0")));
   const east = await center(page.locator(mark("number:t:1,0")));
@@ -315,7 +338,7 @@ try {
   await blocked.getByRole("status").filter({ hasText: "已回到 2D" }).waitFor();
   assert.equal(await blocked.locator("canvas").count(), 0);
   assert.deepEqual(errors, []);
-  console.log("360 and 430 CSS px: 15 original GLBs, readable marks, stable tile/edge/vertex IDs, touch disambiguation, pinch, pan, reset and idle rendering passed.");
+  console.log("360 and 430 CSS px: 15 original GLBs, harvest marks, ambient motion, reduced motion, touch disambiguation, pinch, pan and reset passed.");
   console.log("2D: direct and ambiguous touch selection, candidate list, full-map pinch, pan and reset passed; 37 tiles checked at 360 × 740 and 740 × 360.");
   console.log("WebGL loss and blocked GLB at 430 CSS px returned to the SVG board.");
 } finally {

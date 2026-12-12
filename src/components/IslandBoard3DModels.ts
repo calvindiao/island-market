@@ -138,6 +138,8 @@ export interface Placement {
 }
 
 export class ModelInstances {
+  // Each articulated mesh is still a single draw call across the entire island.
+  readonly joints: { name: string; pivot: THREE.Vector3; mesh: THREE.InstancedMesh }[] = [];
   private readonly parts: {
     mesh: THREE.InstancedMesh;
     transform: THREE.Matrix4;
@@ -152,7 +154,11 @@ export class ModelInstances {
       mesh.castShadow = true;
       mesh.receiveShadow = true;
       mesh.frustumCulled = false;
-      if (dynamic) mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      const pivot = object.userData.pivot;
+      if (Array.isArray(pivot) && pivot.length === 3) {
+        this.joints.push({ name: object.name, pivot: new THREE.Vector3().fromArray(pivot), mesh });
+      }
+      if (dynamic || pivot) mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       parent.add(mesh);
       this.parts.push({
         mesh, transform: object.matrixWorld,

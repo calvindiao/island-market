@@ -25,16 +25,20 @@ const harness = window as typeof window & {
   picks: [PickKind, string][];
   showChoices: (kind: PickKind | "none") => void;
   moveTraveler: (tileId: string) => void;
+  harvest: (tiles: string[]) => void;
 };
 harness.picks = [];
 
 function Fixture() {
   const [kind, setKind] = useState<PickKind | "none">("vertex");
   const [robberTileId, setRobberTileId] = useState(map.robberStartTileId);
+  const [production, setProduction] = useState<{ tiles: string[]; started: number }>();
+  harness.harvest = tiles => setProduction(tiles.length ? { tiles, started: performance.now() } : undefined);
   harness.showChoices = setKind;
   harness.moveTraveler = setRobberTileId;
   return <main className="room-shell table-shell"><section className="map-panel">
     <IslandBoard map={map} buildings={buildings} roads={roads} robberTileId={robberTileId} choices={kind === "none" ? undefined : options[kind]}
+      producing={production?.tiles} productionStart={production?.started}
       onPick={(targetKind, id) => harness.picks.push([targetKind, id])} />
   </section></main>;
 }

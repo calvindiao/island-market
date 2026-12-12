@@ -449,7 +449,8 @@ function GameTable({ code, map, view, room, session, recoveryKey }: {
           </p>}
           <IslandBoard map={map} buildings={view.buildings} roads={view.roads} robberTileId={view.robberTileId}
             onMobileList={() => popup.select("positions")}
-            choices={choices} piece={feedback.piece} producing={feedback.production?.tiles} onPick={pick} />
+            choices={choices} piece={feedback.piece} producing={feedback.production?.tiles}
+            productionStart={feedback.productionStart} onPick={pick} />
         </section>
       </div>
       <aside className="table-controls" aria-label={privateView ? "我的操作" : "公共状态"}>
@@ -475,7 +476,11 @@ function GameTable({ code, map, view, room, session, recoveryKey }: {
               shortcut={rollShortcut} onShake={room.sendShake}
               shakingPlayer={room.shakingSeat == null ? undefined : playersName(view, room.shakingSeat)}
               canRoll={Boolean(actions?.canRoll)} disabled={locked}
-              onLanded={feedback.onLanded} onRoll={() => room.sendAction({ type: "roll" })} syncKey={room.syncKey} reducedMotion={reduceMotion} />
+              onLanded={id => {
+                feedback.onLanded(id);
+                // Leave the island visible for the harvest, without closing other sheets.
+                if (view.roll?.production?.tiles.length) popup.select(open => open === "dice" ? null : open);
+              }} onRoll={() => room.sendAction({ type: "roll" })} syncKey={room.syncKey} reducedMotion={reduceMotion} />
             {privateView && <PlayerActions key={view.phaseId} view={privateView} locked={locked} send={room.sendAction}
               mode={mode} choose={choose} marketOpen={popup.sheet === "market"} />}
           </div>

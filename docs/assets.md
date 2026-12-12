@@ -25,6 +25,8 @@ node scripts/check-dice-browser.mjs
 
 The six terrains share the same anchor conventions. The board rotates each miniature and its traveler anchor together. City walls are part of the city mesh. Roads and buildings use a seat-colored material.
 
+The Blender exporter stores each moving part's Y-up pivot in glTF extras. [IslandLife.ts](../src/components/IslandLife.ts) uses it to animate trees, sheep, crops and windmill sails across tile instances. [IslandHarvest.ts](../src/components/IslandHarvest.ts) and [HarvestProps.ts](../src/components/HarvestProps.ts) build the temporary 3D models for a harvest. [HarvestSvg.tsx](../src/components/HarvestSvg.tsx) draws the 2D version. Both views use the room's list of producing tiles and start when the dice overlay closes.
+
 The two dice share one rounded mesh with recessed enamel pips. The positive and negative Y faces are 1 and 6, X faces are 2 and 5, and Z faces are 3 and 4. The browser animates the throw and aligns the top faces to the room result. The original die and tray with baked animation clips are retained for the Blender demo.
 
 [HarborScore.ts](../src/components/HarborScore.ts) synthesizes the score, surf and buoy bell with Web Audio. The music switch controls them together. [IslandDiceSound.ts](../src/components/IslandDiceSound.ts) generates each impact from short decaying resonances and filtered noise. Dice impacts have a separate mute setting.

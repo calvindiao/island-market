@@ -2,7 +2,7 @@ import { DiceHeading } from "./DiceHeading";
 import { useLayoutEffect, useEffect, useRef, useState, useEffectEvent } from "react";
 import type { DiceFaces, DiceScene } from "./IslandDiceScene";
 import { createDiceSound } from "./IslandDiceSound";
-import { DICE_ROLL_MS, FINAL_TAP_MS, FIRST_LANDING_MS, RESULT_HOLD_MS, SECOND_LANDING_MS } from "./IslandDiceTiming";
+import { DICE_ROLL_MS, FINAL_TAP_MS, FIRST_LANDING_MS, RESULT_HOLD_MS, SECOND_LANDING_MS } from "../shared/islandTiming";
 import { TableDiceThrow } from "./TableDiceThrow";
 import { useDiceGrip } from "./useDiceGrip";
 import { usePhoneShake } from "./usePhoneShake";

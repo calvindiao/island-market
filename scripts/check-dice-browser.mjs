@@ -28,6 +28,8 @@ try {
   assert.equal(await button.getAttribute("data-pressed"), "true");
   const heldCanvas = page.locator('.table-throw[data-phase-dice="shaking"] .throw-stage canvas');
   await heldCanvas.waitFor();
+  assert.equal(await page.locator(".table-throw").getAttribute("data-size"), "small");
+  assert.deepEqual(await page.locator(".table-throw").boundingBox(), bounds);
   const beforeShake = await heldCanvas.screenshot();
   await page.waitForTimeout(2600);
   await page.mouse.move(285, 510, { steps: 3 });
@@ -65,7 +67,12 @@ try {
       await page.waitForSelector('.table-throw', { state: 'detached' });
       await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
       assert.equal(await page.getByRole("status").innerText(), left + " + " + right + " = " + (left + right));
-      images.push((await page.locator(".island-dice__canvas").screenshot()).toString("base64"));
+      // Chromium can dither the inlay gradient and shadow differently on
+      // successive frames. Keep every WebGL pixel and fix the CSS backdrop.
+      const image = await page.locator(".island-dice__canvas").screenshot({
+        style: "#root :is(.island-dice__pad, .island-dice__inlay) { border-radius: 0; background: #0d515b; box-shadow: none; }",
+      });
+      images.push(image.toString("base64"));
     }
   }
   // Read the real WebGL screenshots in an independent 2D canvas. Each camera half must have six distinct faces.
@@ -105,6 +112,33 @@ try {
   await page.getByText("1 + 5 = 6", { exact: true }).waitFor();
   assert.equal(await page.locator(".table-throw").count(), 0);
   assert.equal(await page.locator(".island-dice").getAttribute("data-motion"), "rest");
+  // Automatic throws must not take the screen or input away from a player,
+  // even if that device has selected full screen in a classic game.
+  await page.getByRole("button", { name: "切换到全屏投骰" }).click();
+  await page.goto(url + "?rapid");
+  await page.waitForSelector('.island-dice[data-view="3d"]');
+  await page.evaluate(() => window.showRoll([3, 6], false));
+  const rapidTray = page.locator('.table-throw[data-size="small"][data-rapid]');
+  await rapidTray.locator(".throw-stage canvas").waitFor();
+  assert.equal(await rapidTray.locator("button").count(), 0);
+  assert.ok(await rapidTray.evaluate(el => {
+    const { left, top, width, height } = el.getBoundingClientRect();
+    return !el.contains(document.elementFromPoint(left + width / 2, top + height / 2));
+  }));
+  await page.goto(url);
+  await page.getByRole("button", { name: "切换到小窗投骰" }).waitFor();
+  await page.getByRole("button", { name: "切换到小窗投骰" }).click();
+  await page.evaluate(() => window.showRoll([4, 2], false));
+  await page.locator('.table-throw[data-phase-dice="landed"]').waitFor();
+  await page.evaluate(() => window.startTurn());
+  await button.click();
+  assert.equal(await page.evaluate(() => window.submissions), 1, "fast turn handoff must not swallow the first tap");
+  await page.evaluate(() => window.showRoll([5, 3], false));
+  await page.locator('.table-throw[data-phase-dice="landed"]').waitFor();
+  await page.evaluate(() => window.startTurn("白帆"));
+  await page.locator(".island-dice__caption").getByText("白帆 正在摇骰").waitFor();
+  assert.equal(await page.locator(".table-throw").getAttribute("data-phase-dice"), "shaking");
+  assert.equal(await page.evaluate(() => window.submissions), 1, "watching the new roller must not submit");
   if (process.env.ISLAND_DICE_PROOF) {
     const sheet = await browser.newPage({ viewport: { width: 720, height: 410 }, deviceScaleFactor: 1 });
     const examples = images.filter((_, i) => Math.floor(i / 6) + i % 6 === 5);
@@ -193,7 +227,7 @@ try {
   assert.equal(await reduced.evaluate(() => window.submissions), 1);
   assert.equal(downloads.length, 0);
   assert.deepEqual(errors, []);
-  console.log("36 outcomes, mouse and touch drags, cancellation, motion permission, shake sound, one throw on settling, silent resume, 2D fallback and keyboard roll passed.");
+  console.log("36 outcomes, compact and rapid trays, turn handoff, drags, cancellation, motion permission, shake sound, one throw on settling, silent resume, 2D fallback and keyboard roll passed.");
 } finally {
   await browser?.close();
   await server.close();

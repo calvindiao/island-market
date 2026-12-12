@@ -1,4 +1,5 @@
 import { createPortal } from "react-dom";
+import { Maximize, Minimize, X } from "lucide-react";
 import { useLayoutEffect, useRef, type RefObject } from "react";
 import type { DiceFaces, DiceMotion } from "./DiceMotion";
 import "./TableDiceThrow.css";
@@ -81,26 +82,66 @@ interface ThrowProps {
   onDismiss?: () => void;
   roller?: string;
   stage: RefObject<HTMLDivElement | null>;
+  pad: RefObject<HTMLButtonElement | null>;
   useModel: boolean;
   reduced: boolean;
+  full: boolean;
+  onResize?: () => void;
 }
 
-export function TableDiceThrow({ dice, phase, roller, stage, useModel, reduced, hint, onDismiss }: ThrowProps) {
+export function TableDiceThrow({ dice, phase, roller, stage, pad, useModel, reduced, hint, full, onResize, onDismiss }: ThrowProps) {
+  const tray = useRef<HTMLDivElement>(null);
+  // A single portal keeps the live WebGL canvas and the actor's original
+  // pointer capture intact while the tray is hidden, scrolled or expanded.
+  useLayoutEffect(() => {
+    const target = pad.current, layer = tray.current;
+    if (!target || !layer || full || reduced) return;
+    const place = () => {
+      const { top, left, width, height, bottom } = target.getBoundingClientRect();
+      const inline = width > 0 && height > 0 && top >= 0 && bottom <= innerHeight;
+      layer.toggleAttribute("data-inline", inline);
+      if (inline) {
+        layer.style.setProperty("--tray-x", left + "px");
+        layer.style.setProperty("--tray-y", top + "px");
+        layer.style.setProperty("--tray-width", width + "px");
+        layer.style.setProperty("--tray-height", height + "px");
+      }
+    };
+    place();
+    const observer = new ResizeObserver(place);
+    observer.observe(target);
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", place, true);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", place, true);
+    };
+  }, [pad, phase, full, reduced]);
   const [left, right] = dice;
   const result = <span className="throw-result">{left} + {right} = <b>{left + right}</b></span>;
   if (reduced) {
     return createPortal(<div className="throw-still" aria-hidden="true">{result}</div>, document.body);
   }
-  return createPortal(<div className="table-throw" data-phase-dice={phase} aria-hidden={!onDismiss}>
-    <Compass />
+  return createPortal(<div ref={tray} className="table-throw" data-phase-dice={phase} data-size={full ? "full" : "small"}
+    aria-hidden={!onResize} data-rapid={!onResize || undefined}>
+    <div className="throw-cloth"><Compass /></div>
     <div className="throw-stage" ref={stage}>
       {!useModel && <div className="throw-tray"><Die /><Die /></div>}
     </div>
-    {phase === "shaking" ? <>
-      <span className="throw-roller">{roller ? roller + " 正在摇骰" : "摇骰中"}</span>
-      {onDismiss ? <button className="throw-hint" type="button" onClick={onDismiss}>收起摇骰动画</button>
-        : <span className="throw-hint">{hint}</span>}
-    </> : roller && <span className="throw-roller">{roller} 投骰</span>}
-    {phase === "landed" && result}
+    <div className="throw-readout">
+      {phase === "shaking" && roller
+        ? <span className="throw-roller"><span>{roller}</span> 正在摇骰</span>
+        : phase === "shaking" ? <span className="throw-roller">摇骰中</span>
+        : <span className="throw-roller">{roller ? roller + " 投骰" : "正在投骰"}</span>}
+      {phase === "shaking" && !onDismiss && <span className="throw-hint">{hint}</span>}
+      {phase === "landed" && result}
+    </div>
+    {onResize && <div className="throw-tools">
+      <button className="throw-mode" type="button" onClick={onResize} aria-label={full ? "缩回小窗" : "全屏观看"}>
+        {full ? <Minimize size={19} /> : <Maximize size={17} />}
+      </button>
+      {onDismiss && phase === "shaking" && <button type="button" onClick={onDismiss} aria-label="收起摇骰动画"><X size={20} /></button>}
+    </div>}
   </div>, document.body);
 }

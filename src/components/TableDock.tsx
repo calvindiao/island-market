@@ -14,8 +14,10 @@ export function useTableSheet(view: PlayerView | null, movingRobber: boolean) {
   const [sheet, select] = useState<Sheet | null>(null);
   const { actions, marketOffer, offers } = view?.you ?? {};
   const required = Boolean(actions?.discard || (actions?.victims.length && !movingRobber));
-  const regular = view?.phase === "action" && view.actor === view.you.seatId;
-  const market = Boolean(actions?.canTrade || marketOffer || offers?.length);
+  const regular = view?.phase === "action" && (!!view.rush || view.actor === view.you.seatId);
+  const targeting = Boolean(actions?.canSkipRoads || actions?.robberTiles.length);
+  const market = Boolean(actions?.canTrade || marketOffer || offers?.length || view?.you.listings?.length ||
+    (view?.tide && view.roll?.production && view.phase === "action"));
   const body = useRef<HTMLDivElement>(null);
   const close = useRef<HTMLButtonElement>(null);
 
@@ -32,10 +34,10 @@ export function useTableSheet(view: PlayerView | null, movingRobber: boolean) {
 
   useLayoutEffect(() => {
     if (view?.phase === "finished") select(null);
-    if (view?.phase === "robber" || view?.phase === "free-roads") {
+    if (targeting || view?.phase === "robber" || view?.phase === "free-roads") {
       select(current => current === "hand" ? null : current);
     }
-  }, [view?.phase]);
+  }, [view?.phase, targeting]);
 
   useLayoutEffect(() => {
     if ((sheet === "market" && !market) || (sheet === "actions" && !regular && !actions?.canSkipRoads)
@@ -92,10 +94,13 @@ export function TableDock({ view, sheet, select, locked, send, rollButton }: {
     observer.observe(el);
     return () => { observer.disconnect(); root.style.removeProperty("--table-dock-height"); };
   }, []);
-  const { actions, marketOffer, seatId, hand } = view.you;
-  const mine = view.actor === seatId;
+  const { actions, seatId, hand, listings } = view.you;
+  const marketOffer = view.you.marketOffer ?? listings?.find(o => o.from !== seatId && !o.responses[seatId])
+    ?? listings?.find(o => o.from === seatId) ?? listings?.[0];
+  const mine = view.actor === seatId || !!view.rush;
+  const ship = view.tide && view.roll?.production && view.phase === "action";
   const accepts = marketOffer && Object.values(marketOffer.responses).filter(response => response === "accept").length;
-  const marketLabel = !marketOffer ? "集市" : marketOffer.from === seatId
+  const marketLabel = listings && listings.length > 1 ? `${listings.length} 条报价` : !marketOffer ? ship ? "商船" : "集市" : marketOffer.from === seatId
     ? accepts ? `${accepts} 人应约` : "我的报价"
     : marketOffer.responses[seatId] ? "已回应" : "新报价";
   let target: Sheet = "roster";
@@ -108,7 +113,7 @@ export function TableDock({ view, sheet, select, locked, send, rollButton }: {
     label = "铺路操作";
   } else if (mine && view.phase === "action") {
     target = "actions";
-    label = "回合操作";
+    label = view.rush ? "建造" : "回合操作";
   }
   const control = (name: Sheet) => ({
     "aria-controls": "table-sheet",
@@ -128,13 +133,15 @@ export function TableDock({ view, sheet, select, locked, send, rollButton }: {
     <nav className="dock-actions" aria-label="牌桌快捷操作">
       <button type="button" aria-pressed={!sheet} onClick={() => select(null)}><Icon name="board" />棋盘</button>
       <button type="button" {...control("dice")}><Icon name="dice" />骰盘</button>
-      <button type="button" {...control("hand")}><Icon name="hand" />手牌</button>
-      <button type="button" disabled={!marketOffer && !actions.canTrade && !view.you.offers.length} data-offer={Boolean(marketOffer)}
+      <button type="button" {...control("hand")}><Icon name="hand" />手牌{actions.playCardIds.length > 0 &&
+        <b className="dock-card-count" aria-hidden="true">{actions.playCardIds.length}</b>}</button>
+      <button type="button" disabled={!ship && !marketOffer && !actions.canTrade && !view.you.offers.length} data-offer={Boolean(marketOffer || actions.canShip)}
         {...control("market")}><Icon name="market" />{marketLabel}</button>
       {actions.canRoll ? <button ref={rollButton} className="dock-primary" type="submit" form="table-roll" title="按住甩骰，松手掷出"
         disabled={locked} onClick={() => { if (sheet !== "dice") select(null); }}>
         掷骰子<small aria-hidden="true">长按摇骰</small>
       </button> :
+        actions.robberTiles.length ? <button className="dock-primary" type="button" onClick={() => select(null)}>移动盗贼</button> :
         <button className="dock-primary" type="button" {...control(target)}>{label}</button>}
     </nav>
   </div>;

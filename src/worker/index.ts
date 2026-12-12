@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { isUnsupportedSnapshot, supportsRoomSetup } from "../platform/games";
 import type { RoomSetup } from "../platform/contracts";
+import { SCORE_GOALS } from "../shared/model";
 import { seatCountSchema, UNSUPPORTED_ROOM_MESSAGE } from "../shared/protocol";
 import type { JoinedSession, Session } from "../shared/protocol";
 import { IslandRoom, type Env } from "./room";
@@ -15,6 +16,8 @@ const playerName = z.string().trim().min(1).max(24)
 const key = z.string().trim().regex(ACCESS_KEY);
 const createBody = z.union([
   z.strictObject({ name: playerName, gameKind: z.literal("island").optional(),
+    mode: z.enum(["classic", "rush", "tide"]).optional(), interval: z.literal([5, 8, 12]).optional(),
+    goal: z.literal(SCORE_GOALS).optional(),
     practice: z.boolean().optional(), mapId: z.string().min(1).max(80), seatCount: seatCountSchema.optional() }),
   z.strictObject({ name: playerName, gameKind: z.literal("number-cove"), seatCount: seatCountSchema }),
 ]);
@@ -65,7 +68,8 @@ async function createRoom(request: Request, url: URL, env: Env) {
   const { name } = values.data;
   const setup: RoomSetup = values.data.gameKind === "number-cove"
     ? { gameKind: "number-cove", seatCount: values.data.seatCount }
-    : { gameKind: "island", mapId: values.data.mapId, practice: values.data.practice, seatCount: values.data.seatCount ?? 4 };
+    : { gameKind: "island", mapId: values.data.mapId, mode: values.data.mode, interval: values.data.interval,
+        goal: values.data.goal, practice: values.data.practice, seatCount: values.data.seatCount ?? 4 };
   if (!supportsRoomSetup(setup)) return error("请选择与人数相符的地图。", 400);
 
   const credentials = await newCredentials();

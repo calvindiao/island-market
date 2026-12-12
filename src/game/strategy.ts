@@ -1,5 +1,5 @@
 import { geometry, PLAYABLE_MAPS } from "../shared/maps";
-import { COSTS, RESOURCES } from "../shared/model";
+import { canPay, COSTS, PIECE_LIMITS, RESOURCES, WINNING_SCORE } from "../shared/model";
 import type { Bundle, PlayerView, Resource } from "../shared/model";
 import type { Action } from "../shared/protocol";
 
@@ -83,33 +83,71 @@ export function choosePartnerBankTrade(view: PlayerView, denied: Set<string>): A
   return null;
 }
 
+// Try the city materials first, then every other legal combination once.
+const harvestPreference = [...RESOURCES].reverse();
+const harvestPairs = harvestPreference.flatMap((first, i) =>
+  harvestPreference.slice(i).map(second => [first, second]));
+const harvestSingles = harvestPreference.map(resource => [resource]);
+
+export function harvestKey(resources: Resource[]) {
+  return "harvest:" + resources.join(",");
+}
+
 export function chooseAction(view: PlayerView, denied: Set<string>): Action {
   const { actions, seatId, hiddenPoints } = view.you;
   if (view.phase === "setup-settlement") return { type: "place-settlement", vertexId: topVertex(view, actions.settlements) };
   if (view.phase === "setup-road") return { type: "place-road", edgeId: roadChoice(view) };
   if (view.phase === "roll") return { type: "roll" };
-  if (view.phase === "robber") return { type: "move-robber", tileId: chooseRobber(view) };
+  if (actions.robberTiles.length) return { type: "move-robber", tileId: chooseRobber(view) };
   if (view.phase === "steal") {
     const [targetSeatId] = [...actions.victims].sort((a, b) => view.seats[b].resourceCount - view.seats[a].resourceCount);
     return { type: "steal", targetSeatId };
   }
-  if (view.phase === "free-roads") {
+  if (actions.canSkipRoads) {
     return actions.roads.length ? { type: "place-road", edgeId: roadChoice(view) } : { type: "skip-free-roads" };
   }
   if (actions.cities.length) return { type: "upgrade-city", vertexId: topVertex(view, actions.cities) };
   if (actions.settlements.length) return { type: "place-settlement", vertexId: topVertex(view, actions.settlements) };
+  const pointsLeft = (view.goal ?? WINNING_SCORE) - view.seats[seatId].score - hiddenPoints;
+  if (actions.canCelebrate) {
+    if (pointsLeft === 1) return { type: "celebrate" };
+    // Invest in production when a city or new village is within reach.
+    const buildings = Object.values(view.buildings).filter(b => b.seat === seatId);
+    const villages = buildings.filter(b => b.kind === "settlement").length;
+    if (villages && buildings.length - villages < PIECE_LIMITS.city) {
+      const upgrade = swapForCost(view, COSTS.city, denied);
+      if (upgrade) return upgrade;
+    }
+    if (villages < PIECE_LIMITS.settlement && actions.roads.length &&
+      canPay(view.you.hand, { ...COSTS.settlement, wood: 2, brick: 2 })) {
+      const edgeId = roadChoice(view);
+      const board = boardFor(view);
+      if (board.edges.get(edgeId)!.vertices.some(id => !view.buildings[id] &&
+        board.vertices.get(id)!.neighbors.every(other => !view.buildings[other]))) return { type: "place-road", edgeId };
+    }
+    return { type: "celebrate" };
+  }
   for (const card of view.you.development) {
     if (!actions.playCardIds.includes(card.id) || denied.has(card.id)) continue;
-    if (card.kind === "year-of-plenty") return { type: "play-development", cardId: card.id, resources: ["ore", "ore"] };
+    if (card.kind === "year-of-plenty") {
+      const choices = actions.plentyCount === 1 ? harvestSingles : harvestPairs;
+      const resources = choices.find(items => !denied.has(harvestKey(items)));
+      if (resources) return { type: "play-development", cardId: card.id, resources };
+      continue;
+    }
     if (card.kind === "monopoly") return { type: "play-development", cardId: card.id, resource: "ore" };
     return { type: "play-development", cardId: card.id };
   }
 
+  if (view.tide && actions.canShip) {
+    const cargo = view.tide.cargo;
+    const want = RESOURCES.find(item => !cargo.includes(item) && view.you.hand[item] === 0 && !denied.has("tide:" + item));
+    if (want) return { type: "tide-trade", turn: view.turn, want };
+  }
   const count = Object.values(view.buildings).filter((building) => building.seat === seatId && building.kind === "city").length;
   const swap = count < 4 ? swapForCost(view, COSTS.city, denied) : null;
   if (swap) return swap;
-  const nearWin = view.seats[seatId].score + hiddenPoints >= 8;
-  if (nearWin && actions.canBuyDevelopment) return { type: "buy-development" };
+  if (pointsLeft <= 2 && actions.canBuyDevelopment) return { type: "buy-development" };
   if (actions.roads.length && view.seats[seatId].roadLength < 8) return { type: "place-road", edgeId: roadChoice(view) };
   if (actions.canBuyDevelopment) return { type: "buy-development" };
   const buildSwap = swapForCost(view, COSTS.settlement, denied);

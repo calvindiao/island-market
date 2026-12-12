@@ -50,7 +50,9 @@
   outline: 1px dashed #f9d09954;
   outline-offset: 5px;
 }
+.throw-cloth { position: absolute; inset: 0; display: grid; place-items: center; }
 .throw-compass { position: absolute; width: 116vmin; height: 116vmin; opacity: .32; }
+.throw-readout { display: contents; }
 .throw-stage, .throw-tray { position: absolute; inset: 0; }
 .throw-roller, .table-throw .throw-result {
   position: absolute;
@@ -62,7 +64,8 @@
 }
 .throw-roller {
   top: max(7%, calc(env(safe-area-inset-top) + 14px));
-  max-width: 87%;
+  max-width: calc(100% - 128px);
+  line-height: 1.3;
   text-align: center;
   overflow-wrap: anywhere;
   font-size: clamp(16px, 3.4vmin, 31px);
@@ -129,11 +132,138 @@
   font-size: clamp(18px, 3.3vmin, 28px);
   color: #ffdc8f;
 }
-.table-throw button.throw-hint {
+.throw-tools {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  top: max(5vmin, calc(env(safe-area-inset-top) + 14px));
+  right: max(5vmin, calc(env(safe-area-inset-right) + 14px));
+  gap: 4px;
+}
+.throw-tools button {
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  width: 44px;
+  height: 44px;
+  color: #fff2cf;
   background: #052d3899;
-  padding: 10px 18px;
+  padding: 0;
   border: 1px solid #ffdc8f88;
-  border-radius: 24px;
-  min-height: 44px;
-  font-size: clamp(14px, 2.5vmin, 20px);
+  border-radius: 50%;
+}
+.throw-tools button:is(:hover, :focus-visible) { color: #ffd578; background: #083651; }
+.throw-tools button:focus-visible { outline: 2px solid #ffd578; outline-offset: -3px; }
+
+/* Play on the felt already in the sidebar. On phones with the sheet closed,
+   dock over the title, leaving the clock, island and hand in view. */
+.table-throw[data-size=small] {
+  --tool-width: 46px;
+  --readout-width: 32%;
+  z-index: 8;
+  box-sizing: border-box;
+  inset: max(6px, env(safe-area-inset-top)) auto auto max(8px, env(safe-area-inset-left));
+  width: clamp(105px, 100vw - 215px, 310px);
+  height: 98px;
+  border-radius: 13px;
+  border: 2px solid #e2b969;
+  background: radial-gradient(ellipse at 28% 36%, #21817b, #0a5159 46%, #062d40 82%);
+  box-shadow: 0 5px 15px #0218275c, inset 0 0 13px #00161e99;
+  pointer-events: none;
+  touch-action: auto;
+}
+.table-throw[data-size=small][data-inline] {
+  --readout-width: 0px;
+  --tool-width: 4px;
+  z-index: 12;
+  top: var(--tray-y);
+  left: var(--tray-x);
+  width: var(--tray-width);
+  height: var(--tray-height);
+  background: radial-gradient(ellipse at 45% 42%, #21817b, #0a5159 56%, #062d40 100%);
+  box-shadow: inset 0 0 14px #00161e99;
+}
+/* The stationary panel already contains the total, status and size switch. */
+.table-throw[data-size=small][data-inline] :is(.throw-readout, .throw-mode) { display: none; }
+.table-throw[data-size=small][data-rapid] { --tool-width: 6px; }
+.table-throw[data-size=small]::after {
+  inset: 3px;
+  outline: none;
+  border-radius: 9px;
+}
+.table-throw[data-size=small] :is(.throw-stage, .throw-cloth) {
+  right: calc(var(--tool-width) + var(--readout-width));
+  left: 4px;
+  top: 3px;
+  bottom: 3px;
+}
+.table-throw[data-size=small] .throw-compass { width: auto; height: 117%; }
+.table-throw[data-size=small] .throw-tools {
+  top: 50%;
+  right: 3px;
+  transform: translateY(-50%);
+  gap: 0;
+}
+.table-throw[data-size=small] button {
+  border: 0;
+  background: transparent;
+  pointer-events: auto;
+}
+.table-throw[data-size=small] .throw-readout {
+  display: grid;
+  position: absolute;
+  width: var(--readout-width);
+  right: var(--tool-width);
+  text-align: center;
+  gap: 4px;
+}
+.table-throw[data-size=small] :is(.throw-roller, .throw-hint, .throw-result) {
+  position: static;
+  display: block;
+  max-width: none;
+  min-width: 0;
+  letter-spacing: 0;
+  font-size: 13px;
+  line-height: 1.3;
+}
+.table-throw[data-size=small] .throw-roller {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.table-throw[data-size=small] .throw-roller > span {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: #ffd578;
+}
+.table-throw[data-size=small] .throw-roller::before, .table-throw[data-size=small] .throw-roller::after { content: none; }
+.table-throw[data-size=small] .throw-result { font-size: 15px; white-space: nowrap; }
+/* The compact overlay replaces the brand. The room menu and turn controls
+   stay usable even at 320px, including the extra vote button in rush mode. */
+body:has(> .table-throw[data-size=small]:not([data-inline])) .site-header .brand { visibility: hidden; }
+.table-throw[data-size=small][data-rapid]:not([data-inline]) { width: clamp(80px, 100vw - 240px, 310px); }
+@media (max-width: 440px) {
+  .table-throw[data-size=small]:not([data-inline]) { --readout-width: calc(100% - var(--tool-width)); }
+  .table-throw[data-size=small]:not([data-inline], [data-rapid]) { --tool-width: 39px; }
+  .table-throw[data-size=small]:not([data-inline]) :is(.throw-stage, .throw-cloth) {
+    inset: 2px var(--tool-width) 26px 4px;
+  }
+  .table-throw[data-size=small] .throw-readout { bottom: 6px; padding-left: 4px; box-sizing: border-box; }
+  .table-throw[data-size=small] .throw-roller { white-space: nowrap; text-overflow: ellipsis; display: block; }
+  .table-throw[data-size=small] .throw-roller > span { display: inline; }
+  .table-throw[data-size=small]:has(.throw-hint, .throw-result) .throw-roller { display: none; }
+}
+@media (max-width: 349px) {
+  .table-throw[data-size=small] :is(.throw-result, .throw-roller, .throw-hint) { font-size: 12px; }
+  .table-throw[data-size=small] .throw-result { word-spacing: -.18em; }
+  .table-throw[data-size=small] .throw-roller:has(> span) { display: grid; }
+  .table-throw[data-size=small] .throw-roller > span { display: block; }
+}
+@media (min-width: 761px) {
+  .table-throw[data-size=small]:not([data-inline]) { left: 24px; }
+  .table-throw[data-size=small] :is(.throw-roller, .throw-hint) { font-size: 15px; }
+  .table-throw[data-size=small] .throw-result { font-size: 19px; }
 }

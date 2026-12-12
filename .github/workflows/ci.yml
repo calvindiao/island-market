@@ -26,12 +26,14 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: npm test
+      - name: Play all maps, table sizes, modes and score goals
+        run: node --import tsx scripts/check-island-modes.ts
       - name: Install the test browser
         run: |
           npx playwright install --with-deps chromium
           node --input-type=module -e 'import { chromium } from "@playwright/test"; console.log("PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH=" + chromium.executablePath())' >> "$GITHUB_ENV"
       - name: Desktop and touch practice, 3D board, room recovery
-        run: npx playwright test test/practice.spec.ts test/three-table.spec.ts test/room-protocol.spec.ts
+        run: npx playwright test test/practice.spec.ts test/three-table.spec.ts test/room-protocol.spec.ts test/development-ui.spec.ts test/modes.spec.ts
       - name: Multi-seat mobile market
         run: npx playwright test test/table.spec.ts --grep "mobile market" --output=test-results/market
       - name: 3D camera alignment, gestures and rendering

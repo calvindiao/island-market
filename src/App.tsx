@@ -5,6 +5,7 @@ import { useRoom, useRoomCountdown } from "./client/useRoom";
 import type { ActiveRoom } from "./client/useRoom";
 import { useRememberRoom } from "./client/recentRoom";
 import { HousePiece } from "./components/SeatEmblem";
+import { ModeNote, TideShip, VoteButton } from "./components/IslandModes";
 import { Home } from "./components/Home";
 import { BackgroundMusic } from "./components/BackgroundMusic";
 import { ResourceDeal } from "./components/ResourceDeal";
@@ -188,7 +189,7 @@ function playersName(view: View, id: SeatId | null) {
   return view.seats.find((seat) => seat.id === id)?.name ?? "玩家";
 }
 
-function Scoreboard({ view, gains }: { view: View; gains?: number[] }) {
+function Scoreboard({ view, gains, festival }: { view: View; gains?: number[]; festival?: { seat: number; started: number } }) {
   return <ol className="scoreboard" aria-label="公开比分" style={{ "--score-columns": view.seatCount } as CSSProperties}>
     {SEAT_STYLES.slice(0, view.seatCount).map((style, id) => {
       const seat = view.seats.find((player) => player.id === id);
@@ -203,6 +204,10 @@ function Scoreboard({ view, gains }: { view: View; gains?: number[] }) {
         view.awards.largestArmy === id && { id: "largest_guard", name: "最大骑士" },
       ].filter((award): award is { id: string; name: string } => Boolean(award));
       return <li key={id} className="score-seat" data-active={active} data-seat={id} data-score={seat?.score}>
+        {festival?.seat === id && <span role="status" key={festival.started} className="festival-gain">
+          <Confetti />庆典 +1
+        </span>}
+        {seat && view.rush?.votes.includes(seat.id) && <span className="vote-check" role="img" aria-label="已同意提前投">✓</span>}
         <svg className="seat-symbol" viewBox="-32 -32 64 64" role="img" aria-label={style.name}>
           <HousePiece seat={id} />
         </svg>
@@ -230,8 +235,8 @@ function Scoreboard({ view, gains }: { view: View; gains?: number[] }) {
             {awards.map((award) => <img key={award.id} src={`${ASSETS}/svg/awards/${award.id}.svg`} title={award.name} alt={award.name} />)}
           </div>}
         </div>
-        {seat && view.phase !== "lobby" && <div className="seat-score" aria-label={`公开 ${seat.score} 分`}>
-          <strong>{seat.score}</strong><span>分</span>
+        {seat && view.phase !== "lobby" && <div className="seat-score" aria-label={`公开 ${seat.score} 分，目标 ${view.goal ?? 10} 分`}>
+          <strong key={seat.festivals} title={seat.festivals ? `庆典 ${seat.festivals} 分` : undefined}>{seat.score}</strong><span>{(view.goal ?? 10) > 10 ? "/" + view.goal : "分"}</span>
         </div>}
       </li>;
     })}
@@ -288,7 +293,9 @@ function Lobby({ code, map, view, room, session, recoveryKey }: {
     <div className="lobby-grid">
       <section className="lobby-info">
         <div className="section-heading"><h1>等待开桌</h1><span>{view.seats.length} / {view.seatCount} 人</span></div>
-        {view.rulesId === "house_37_v1" && <p className="room-rules"><strong>实验房规</strong></p>}
+        <ModeNote view={view} />
+        {(view.goal ?? 10) > 10 && <p className="room-rules">先到 {view.goal} 分获胜 · 6 张资源可办庆典得 1 分</p>}
+        {!view.rush && view.rulesId === "house_37_v1" && <p className="room-rules"><strong>实验房规</strong></p>}
         <Scoreboard view={view} />
         {session?.host && <button className="primary start-game" type="button" disabled={!canStart || locked}
           onClick={() => room.sendAction({ type: "start" })}>开始游戏</button>}
@@ -315,25 +322,42 @@ const PHASE_LABEL: Record<Phase, string> = {
 function Deadline({ view, offset }: { view: View; offset: number }) {
   const seconds = useRoomCountdown(view, offset);
   if (seconds === null) return null;
+  const rapid = view.rush && view.phase === "action";
   const time = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
   return <div className="deadline" role="timer" data-testid="deadline" data-deadline-at={view.deadlineAt ?? undefined} data-overdue={seconds === 0}>
-    <strong>{time}</strong>
-    {view.pausedRemainingMs !== null ? <span>已暂停</span> : seconds === 0 ? <span>超时仍可操作</span> : <span>阶段计时</span>}
+    {rapid && <svg className="rush-gauge" viewBox="0 0 48 48" aria-hidden="true">
+      <circle cx="24" cy="24" r="21" stroke="#28566a" />
+      <circle cx="24" cy="24" r="21" pathLength="100" stroke={seconds > 2 ? "#72d9d6" : "#ffca55"}
+        strokeDasharray={Math.min(100, 100 * seconds / view.rush!.interval) + " 100"} />
+    </svg>}
+    <strong>{rapid ? seconds : time}</strong>
+    {view.pausedRemainingMs !== null ? <span>已暂停</span> : view.rush ? <span>{rapid ? "投骰" : "超时代办"}</span> : seconds === 0 ? <span>超时仍可操作</span> : <span>阶段计时</span>}
   </div>;
+}
+
+function Confetti() {
+  return <span className="festival-pop" aria-hidden="true">
+    {Array.from({ length: 24 }, (_, index) => <i key={index} style={{
+      "--x": ((index * 37) % 100) + "%", "--tilt": (index % 2 ? 1 : -1) * (40 + index * 9) + "deg",
+      "--delay": ((index * 139) % 410) + "ms",
+    } as CSSProperties}/>)}
+  </span>;
 }
 
 function TurnBanner({ room, view }: { room: ActiveRoom; view: View }) {
   const mine = view.viewer === "player" && view.you.seatId === view.actor;
   const setup = view.phase === "setup-settlement" || view.phase === "setup-road";
   const who = mine ? "轮到你" : playersName(view, view.actor);
+  const rapid = view.rush && view.phase === "action";
   const paused = view.pausedRemainingMs !== null;
   const locked = !room.control.write || room.connection !== "ready" || room.pending;
   const hostAction = view.viewer === "player" && (view.you.actions.canPause || view.you.actions.canResume);
   if (view.winner) return <section className="winner-banner" data-testid="winner">
     <div><span>对局结束</span><h1>{playersName(view, view.winner.seatId)} 获胜</h1></div>
+    <Confetti />
     <div className="winning-score"><strong>{view.winner.score}</strong><span>分</span></div>
   </section>;
-  return <section className="turn-banner" data-mine={mine} aria-label="当前阶段">
+  return <section className="turn-banner" data-rapid={rapid || undefined} data-mine={mine} aria-label="当前阶段">
     <svg className="turn-signal" width="40" height="40" viewBox="0 0 40 40" aria-hidden="true">
       <path d="M8 35V5M3 35h10" stroke="#fff9e9" strokeWidth="3" strokeLinecap="round" />
       <path fill="currentColor" d="M10 7h15v14H10zm15 5h13l-5 7 5 7H25z" />
@@ -341,14 +365,18 @@ function TurnBanner({ room, view }: { room: ActiveRoom; view: View }) {
       <path d="M10 7h5v14h-5z" fill="#fff9e9" />
     </svg>
     <div className="turn-main">
-      <span>{setup ? `开局第 ${Math.floor((view.setupStep ?? 0) / view.seatCount) + 1} 轮` : `第 ${view.turn} 回合`}
-        {view.rulesId === "house_37_v1" && " · 实验房规"}</span>
-      <h1>{paused ? "对局暂停" : view.phase === "discard" ? `等待 ${view.discarding.length} 人弃牌` : `${who} · ${PHASE_LABEL[view.phase]}`}</h1>
+      <span>{rapid ? `下次 7 点 · ${playersName(view, view.rush!.nextRobber)}` : <>
+        {view.rush ? "极速 · " : view.tide ? "潮汐 · " : ""}{setup ? `开局第 ${Math.floor((view.setupStep ?? 0) / view.seatCount) + 1} 轮` : `第 ${view.turn} 回合`}
+        {!view.rush && view.rulesId === "house_37_v1" && " · 实验房规"}</>}</span>
+      <h1>{paused ? "对局暂停" : rapid ? "同时行动" : view.phase === "discard" ? `等待 ${view.discarding.length} 人弃牌` : `${who} · ${PHASE_LABEL[view.phase]}`}</h1>
       {view.primarySeatId !== null && view.secondarySeatId !== null && <div className="turn-pair" role="group" aria-label="本回合行动顺序">
         <span data-current={view.turnRole === "primary"}>主行动 <strong>{playersName(view, view.primarySeatId)}</strong></span>
         <span data-current={view.turnRole === "partner"}>配对行动 <strong>{playersName(view, view.secondarySeatId)}</strong></span>
       </div>}
     </div>
+    {rapid && !paused && (view.viewer === "player"
+      ? <VoteButton view={view} send={room.sendAction} locked={locked}/>
+      : <span className="rush-tally">提前投 {view.rush!.votes.length}/{view.seatCount}</span>)}
     <Deadline view={view} offset={room.clockOffset} />
     {hostAction && <button className="turn-host-button" type="button" disabled={locked}
       aria-label={paused ? "继续对局" : "暂停对局"} title={paused ? "继续对局" : "暂停对局"}
@@ -380,8 +408,16 @@ function GameTable({ code, map, view, room, session, recoveryKey }: {
   const feedback = useTableFeedback(view, room.syncKey, map, reduceMotion);
   const privateView = view.viewer === "player" ? view : null;
   const locked = !room.control.write || room.pending || room.connection !== "ready" || view.pausedRemainingMs !== null;
-  const mode = build?.phaseId === view.phaseId ? build.mode : null;
   const actions = privateView?.you.actions;
+  const selected = build?.phaseId === view.phaseId ? build.mode : null;
+  // A trade, a knight or a rival build can change the legal sites mid-roll.
+  const mode = !view.rush || !selected || (selected === "city" ? actions?.cities.length
+    : selected === "settlement" ? actions?.settlements.length : actions?.roads.length) ? selected : null;
+  const quick = view.rush && !locked && view.phase === "action" && actions && !actions.canSkipRoads && !actions.robberTiles.length
+    ? actions.cities.length ? { mode: "city", title: "升级城市", icon: "city" } as const
+      : actions.settlements.length ? { mode: "settlement", title: "建村", icon: "village" } as const
+        : actions.roads.length ? { mode: "road", title: "建路", icon: "road" } as const : null
+    : null;
   const mine = view.actor === privateView?.you.seatId;
   const choices: BoardChoices = {};
   let pickHint = "";
@@ -390,15 +426,15 @@ function GameTable({ code, map, view, room, session, recoveryKey }: {
       choices.vertices = actions.settlements;
       pickHint = "点圆圈直接建村";
     }
-    if ((view.phase === "setup-road" || view.phase === "free-roads") && mine) {
+    if ((view.phase === "setup-road" && mine) || actions.canSkipRoads) {
       choices.edges = actions.roads;
       pickHint = "选择亮色边线，铺设道路。";
     }
-    if (view.phase === "robber" && mine) {
+    if (actions.robberTiles.length) {
       choices.tiles = actions.robberTiles;
       pickHint = "选择一个亮边地块，移动盗贼。";
     }
-    if (view.phase === "action" && mine) {
+    if (view.phase === "action" && (mine || view.rush) && !actions.canSkipRoads && !actions.robberTiles.length) {
       if (mode === "settlement") {
         choices.vertices = actions.settlements;
         pickHint = "选择亮色路口建村。";
@@ -425,6 +461,7 @@ function GameTable({ code, map, view, room, session, recoveryKey }: {
           : null;
     if (action) {
       popup.select(null);
+      if (view.rush) setBuild(null);
       room.sendAction(action);
     }
   }
@@ -434,21 +471,35 @@ function GameTable({ code, map, view, room, session, recoveryKey }: {
   }
   return <main className={`room-shell table-shell${privateView ? "" : " public-table"}`}
     data-phase={view.phase} data-version={view.version} data-actor={view.actor ?? undefined} data-connection={room.connection}
-    data-turn-role={view.turnRole}>
+    data-mode={view.rush ? "rush" : view.tide ? "tide" : "classic"} data-turn-role={view.turnRole}>
     <RoomMeta code={code} room={room} session={session} recoveryKey={recoveryKey} />
     <TurnBanner room={room} view={view} />
     {view.viewer === "public" && view.tableOffer && <QuoteSummary offer={view.tableOffer} seats={view.seats} />}
+    {view.viewer === "public" && !!view.listings?.length && <div className="rush-offers">
+      {view.listings.map(offer => <QuoteSummary key={offer.from} offer={offer} seats={view.seats} />)}
+    </div>}
+    {view.viewer === "public" && <TideShip view={view} />}
     <ResourceDeal deal={feedback.deal} viewerSeat={privateView?.you.seatId} />
     <div id="table-roster">
-      <Scoreboard view={view} gains={feedback.production?.gains} />
+      <Scoreboard view={view} gains={feedback.production?.gains} festival={feedback.festival} />
       {privateView && <button type="button" className="roster-open" aria-label="查看公开比分" aria-controls="table-sheet"
         aria-expanded={popup.sheet === "roster"} onClick={() => popup.select("roster")} />}
     </div>
     <div className="table-grid">
       <div className="table-board-column">
         <section id="table-board" className="map-panel" aria-label="棋盘">
-          <div className="section-heading"><h2>{map.name}</h2><span>{map.tiles.length} 格 · {map.ports.length} 港</span></div>
-          {pickHint && <p className="map-instruction" role="status">{pickHint}</p>}
+          <div className="section-heading">
+            <h2>{map.name}</h2>
+            {quick && !mode && <button className="quick-build" type="button" aria-label={"快捷" + quick.title}
+              onClick={() => choose(quick.mode)}>
+              <img src={`${ASSETS}/svg/board/${quick.icon}.svg`} alt="" />可{quick.title}
+            </button>}
+            <span>{view.goal ?? 10} 分获胜</span>
+          </div>
+          {pickHint && (quick && mode
+            ? <button type="button" className="map-instruction cancel-build" onClick={() => choose(null)} aria-label="取消建造">
+                {mode === "road" ? "点亮边铺路" : mode === "city" ? "点村庄升级" : "点亮圈建村"}　×</button>
+            : <p className="map-instruction" role="status">{pickHint}</p>)}
           <IslandBoard map={map} buildings={view.buildings} roads={view.roads} robberTileId={view.robberTileId}
             robberMove={feedback.robberMove} choices={choices} piece={feedback.piece} producing={feedback.production?.tiles}
             productionStart={feedback.productionStart} onPick={pick} />
@@ -463,9 +514,9 @@ function GameTable({ code, map, view, room, session, recoveryKey }: {
             onClick={() => popup.select(null)}>×</button>}
           <div className="table-sheet-body" ref={popup.body}>
             {popup.sheet === "roster" && <section className="private-panel sheet-scores">
-              <h2>公开比分</h2><Scoreboard view={view} />
+              <h2>公开比分 · {view.goal ?? 10} 分获胜</h2><Scoreboard view={view} />
             </section>}
-            <DicePanel roll={view.roll} roller={view.phase === "roll" ? playersName(view, view.actor) : view.roll ? playersName(view, view.roll.seatId) : undefined}
+            <DicePanel rapid={!!view.rush} roll={view.roll} roller={view.rush ? "全桌" : view.phase === "roll" ? playersName(view, view.actor) : view.roll ? playersName(view, view.roll.seatId) : undefined}
               shortcut={rollShortcut} onShake={room.sendShake} shakeTrack={room.shakeTrack} launch={room.diceLaunch}
               shakingPlayer={room.shakingSeat == null ? undefined : playersName(view, room.shakingSeat)}
               canRoll={Boolean(actions?.canRoll)} disabled={locked}
@@ -474,7 +525,7 @@ function GameTable({ code, map, view, room, session, recoveryKey }: {
                 // Leave the island visible for the harvest, without closing other sheets.
                 if (view.roll?.production?.tiles.length || view.phase === "robber") popup.select(open => open === "dice" ? null : open);
               }} onRoll={room.sendRoll} syncKey={room.syncKey} reducedMotion={reduceMotion} />
-            {privateView && <PlayerActions key={view.phaseId} view={privateView} locked={locked} send={room.sendAction}
+            {privateView && <PlayerActions roomMessage={room.message} key={view.phaseId} view={privateView} locked={locked} send={room.sendAction}
               mode={mode} choose={choose} marketOpen={popup.sheet === "market"} />}
           </div>
         </div>

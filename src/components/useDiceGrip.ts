@@ -1,7 +1,7 @@
 import { useEffect, useEffectEvent, useState, type RefObject } from "react";
 
 // Both the tray and the mobile quick-roll button keep the original pointer
-// captured while the canvas moves out of the panel and into the full viewport.
+// captured while the canvas moves between the tray and the full viewport.
 export function useDiceGrip(
   pad: RefObject<HTMLButtonElement | null>, shortcut: HTMLButtonElement | null | undefined,
   enabled: boolean, syncKey: number | string,

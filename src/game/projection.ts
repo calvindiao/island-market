@@ -1,10 +1,16 @@
-import { countCards } from "../shared/model";
-import type { PublicState, SeatId, View } from "../shared/model";
+import { countCards, WINNING_SCORE } from "../shared/model";
+import type { MarketOffer, PublicState, SeatId, View } from "../shared/model";
 import { availableActions, hiddenScore, publicScore } from "./rules";
 import type { Snapshot } from "./rules";
 
 export function projectView(state: Snapshot, seatId: SeatId | null, now: number): View {
+  const goal = state.goal ?? WINNING_SCORE;
   const publicState: PublicState = {
+    goal,
+    ...(state.rush && { rush: {
+      interval: state.rush.interval, votes: [...state.rush.votes], nextRobber: state.rush.nextRobber,
+    } }),
+    ...(state.tide && { tide: structuredClone(state.tide) }),
     protocolVersion: 1,
     gameKind: state.gameKind,
     gameId: state.gameId,
@@ -28,6 +34,7 @@ export function projectView(state: Snapshot, seatId: SeatId | null, now: number)
       id: seat.id,
       name: seat.name,
       score: publicScore(state, seat.id),
+      ...(goal > WINNING_SCORE && { festivals: seat.festivals ?? 0 }),
       resourceCount: countCards(seat.hand),
       developmentCount: seat.development.length,
       knights: seat.knights,
@@ -53,14 +60,23 @@ export function projectView(state: Snapshot, seatId: SeatId | null, now: number)
   const market = state.marketOffer;
   if (seatId === null || !state.seats[seatId]) return {
     ...publicState, viewer: "public",
+    ...(state.rush && { listings: state.rush.listings.map(({ from, give, want }) =>
+      ({ from, give: { ...give }, want: { ...want } })) }),
     ...(market && { tableOffer: { from: market.from, give: { ...market.give }, want: { ...market.want } } }),
   };
   const seat = state.seats[seatId];
   const theft = state.lastTheft;
-  const ownResponse = market?.responses[seatId];
+  function visibleOffer(offer: MarketOffer): MarketOffer {
+    const response = offer.responses[seat.id];
+    return {
+      ...offer, give: { ...offer.give }, want: { ...offer.want },
+      responses: offer.from === seat.id ? { ...offer.responses } : response ? { [seat.id]: response } : {},
+    };
+  }
   return {
     ...publicState,
     viewer: "player",
+    ...(state.rush && { freeRoadsRemaining: state.rush.roads[seatId] ?? 0 }),
     you: {
       ...(state.tradeReply?.from === seatId && state.tradeReply.phaseId === state.phaseId
         && { tradeReply: { seatId: state.tradeReply.to, accepted: state.tradeReply.accepted } }),
@@ -71,10 +87,8 @@ export function projectView(state: Snapshot, seatId: SeatId | null, now: number)
       hiddenPoints: hiddenScore(state, seatId),
       offers: state.offers.filter(({ from, to }) => from === seatId || to === seatId)
         .map(({ id, revision, phaseId, from, to, give, want }) => ({ id, revision, phaseId, from, to, give: { ...give }, want: { ...want } })),
-      ...(market && { marketOffer: {
-        ...market, give: { ...market.give }, want: { ...market.want },
-        responses: market.from === seatId ? { ...market.responses } : ownResponse ? { [seatId]: ownResponse } : {},
-      } }),
+      ...(market && { marketOffer: visibleOffer(market) }),
+      ...(state.rush && { listings: state.rush.listings.map(visibleOffer) }),
       lastTheft: theft && (seatId === theft.from || seatId === theft.to)
         ? { id: theft.id, from: theft.from, to: theft.to, resource: theft.resource } : null,
       actions: availableActions(state, seatId),

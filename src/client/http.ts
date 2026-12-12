@@ -1,5 +1,5 @@
 import type { JoinedSession, Session } from "../shared/protocol";
-import type { SeatCount } from "../shared/model";
+import type { IslandOptions, SeatCount } from "../shared/model";
 
 export const ROOM_CODE = /^[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{8}$/;
 
@@ -23,8 +23,8 @@ export async function roomRequest<T>(path: string, payload?: object, signal?: Ab
   return response.json() as Promise<T>;
 }
 
-export function createRoom(name: string, mapId: string, seatCount: SeatCount = 4, practice = false) {
-  return roomRequest<JoinedSession>("/api/rooms", { name, mapId, ...(practice && { practice }), ...(seatCount === 4 ? {} : { seatCount }) });
+export function createRoom(name: string, mapId: string, seatCount: SeatCount = 4, practice = false, options: IslandOptions = {}) {
+  return roomRequest<JoinedSession>("/api/rooms", { name, mapId, ...options, ...(practice && { practice }), ...(seatCount === 4 ? {} : { seatCount }) });
 }
 
 export function createNumberRoom(name: string, seatCount: SeatCount) {

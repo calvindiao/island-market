@@ -72,6 +72,13 @@ test("a second phone and a landscape screen follow a hand throw through landing"
 
     await touch("touchStart");
     await touch("touchMove", -115);
+    for (const page of pages) await expect(page.locator(".table-throw")).toHaveAttribute("data-size", "small");
+    const inline = (await screen.locator(".table-throw").boundingBox())!;
+    const desktopPad = (await screen.locator(".island-dice__pad").boundingBox())!;
+    expect(inline).toEqual(desktopPad);
+    await guest.getByRole("button", { name: "全屏观看" }).tap();
+    expect(await guest.locator(".table-throw").boundingBox()).toEqual({ x: 0, y: 0, ...guest.viewportSize() });
+    await expect(host.locator(".table-throw")).toHaveAttribute("data-size", "small");
     await guest.getByRole("button", { name: "收起摇骰动画" }).tap();
     await touch("touchMove", 125);
     await expect.poll(async () => {
@@ -83,7 +90,10 @@ test("a second phone and a landscape screen follow a hand throw through landing"
     for (const page of pages) await expect(page.locator(".table-throw")).toHaveCount(0);
     expect(rolls).toBe(0);
 
+    await guest.reload();
+    await expect(guest.locator(".island-dice")).toHaveAttribute("data-view", "2d");
     await touch("touchStart");
+    await expect(guest.locator(".table-throw")).toHaveAttribute("data-size", "full");
     for (const direction of [-1, 1]) {
       await touch("touchMove", 140 * direction);
       // Pause on each side so the interpolation buffer can catch up.
@@ -170,6 +180,7 @@ test("a 3D seat builds on Twin Ridges and drag-rolls the same dice seen on three
     await expect(host.locator(".island-board3d__mark--seat")).toHaveCount(16);
     await expect(host.locator(".island-dice")).toHaveAttribute("data-view", "3d");
     await button(host, "骰盘").tap();
+    await button(host, "切换到全屏投骰").tap();
     const pad = button(host, "投骰");
     await expect(pad).toBeInViewport({ ratio: 1 });
     const rect = (await pad.boundingBox())!;

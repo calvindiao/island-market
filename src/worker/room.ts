@@ -1,3 +1,4 @@
+import { advanceRush, isRush, rushWake } from "../game/rush";
 import { isPractice, nextComputerSeat, playComputer } from "../game/practice";
 import { DICE_ROLL_MS, RESULT_HOLD_MS, HARVEST_MS } from "../shared/islandTiming";
 import { DurableObject } from "cloudflare:workers";
@@ -282,6 +283,9 @@ export class IslandRoom extends DurableObject<Env> {
       const message = parsed.data;
       if (message.type === "hello") {
         this.sync(socket, attachment, message);
+        if (attachment.control.write && this.latestGame && isRush(this.latestGame.snapshot)) {
+          await this.wakeRush();
+        }
       } else if (attachment.tabId === null) {
         this.send(socket, { type: "error", message: "请先同步对局。" });
       } else if (message.type === "seen") {
@@ -468,18 +472,29 @@ export class IslandRoom extends DurableObject<Env> {
       }
 
       const input = ruleInput();
-      const resolution = game.apply(identity.seatId, command, input);
-      const receipt: Receipt = resolution.ok
-        ? { id: command.id, version: resolution.state.snapshot.version, ok: true }
-        : deny(resolution.error);
-      if (resolution.ok) {
-        await this.commitAction(resolution.state.snapshot, identity.seatId, command.action.type, input.now);
+      // The alarm may arrive late. An action sent after the deadline must
+      // never cancel a due roll, skip a discard, or move for a timed-out seat.
+      const due = isRush(state) && state.deadlineAt !== null && input.now >= state.deadlineAt
+        ? advanceRush(state, input) : null;
+      let committed: ActiveGame | undefined;
+      let receipt: Receipt;
+      if (due) {
+        await this.commitAction(due.state, due.seat, due.action.type, input.now);
+        committed = restoreGame(due.state);
+        receipt = { id: command.id, version: due.state.version, ok: false, error: "stale-phase" };
+      } else {
+        const resolution = game.apply(identity.seatId, command, input);
+        if (resolution.ok) {
+          committed = resolution.state;
+          await this.commitAction(committed.snapshot, identity.seatId, command.action.type, input.now);
+          receipt = { id: command.id, version: committed.snapshot.version, ok: true };
+        } else receipt = deny(resolution.error);
       }
       this.sql.exec(
         "INSERT INTO receipts (game_id, seat_id, command_id, fingerprint, receipt) VALUES (?, ?, ?, ?, ?)",
         state.gameId, identity.seatId, command.id, fingerprint, JSON.stringify(receipt),
       );
-      return { receipt, ...(resolution.ok ? { state: resolution.state } : {}) };
+      return { receipt, state: committed };
     });
 
     if (!result) {
@@ -489,7 +504,7 @@ export class IslandRoom extends DurableObject<Env> {
     // The output gate releases sends only after pending SQLite writes are durable.
     this.send(socket, { type: "receipt", receipt: result.receipt });
     if (result.state) {
-      if (launch && command.action.type === "roll") {
+      if (result.receipt.ok && launch && command.action.type === "roll") {
         const at = Date.now();
         const view = result.state.project(null, at);
         if (view.gameKind === "island" && view.roll) {
@@ -500,10 +515,29 @@ export class IslandRoom extends DurableObject<Env> {
     }
   }
 
+  private async wakeRush() {
+    await this.ctx.storage.transaction(async () => {
+      if (await this.ctx.storage.getAlarm() !== null) return;
+      const state = this.readRoom()?.game.snapshot;
+      if (state && isRush(state)) await this.scheduleRush(state, Date.now());
+    });
+  }
+
+  private async scheduleRush(state: Parameters<typeof rushWake>[0], now: number) {
+    const previous = this.sql.exec<{ due_at: number }>("SELECT due_at FROM computer_turn").toArray()[0];
+    const due = rushWake(state, now, previous && previous.due_at > now ? previous.due_at : undefined);
+    this.sql.exec("DELETE FROM computer_turn");
+    if (due === null) return this.ctx.storage.deleteAlarm();
+    this.sql.exec("INSERT INTO computer_turn (singleton, version, due_at) VALUES (1, ?, ?)", state.version, due);
+    await this.ctx.storage.setAlarm(Math.max(now, due));
+  }
+
   // Called inside the same transaction as the command or alarm that advanced the snapshot.
   private async commitAction(state: GameSnapshot, seat: SeatId, kind: string, now: number) {
     this.writeVersion(state, seat, kind, now);
-    if (isPractice(state)) {
+    if (isRush(state)) {
+      await this.scheduleRush(state, now);
+    } else if (isPractice(state)) {
       this.sql.exec("DELETE FROM computer_turn");
       if (nextComputerSeat(state) !== null) {
         let due = now + (kind === "roll" ? 1250 : 580);
@@ -541,8 +575,12 @@ export class IslandRoom extends DurableObject<Env> {
         return null;
       }
       const state = this.readRoom()?.game.snapshot;
-      if (!state || state.version !== pending.version || !isPractice(state)) return null;
-      const move = playComputer(state, input);
+      if (!state || state.version !== pending.version) return null;
+      // A closed table must not keep generating rolls, events or bot turns.
+      // A seated player's next hello re-arms the outstanding deadline.
+      if (isRush(state) && !this.ctx.getWebSockets().some(ws =>
+        (ws.deserializeAttachment() as SocketAttachment | null)?.control.write)) return null;
+      const move = isRush(state) ? advanceRush(state, input) : isPractice(state) ? playComputer(state, input) : null;
       if (!move) return null;
       await this.commitAction(move.state, move.seat, move.action.type, input.now);
       return restoreGame(move.state);

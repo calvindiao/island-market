@@ -124,7 +124,7 @@ function Listing({ offer, view, locked, send }: Controls & { offer: MarketOffer 
   const willing = view.seats.filter(seat => offer.responses[seat.id] === "accept");
   const declined = view.seats.filter(seat => offer.responses[seat.id] === "decline");
   const awaiting = view.seats.filter(seat => seat.id !== offer.from && !offer.responses[seat.id]);
-  return <section id="table-market" className="table-market private-panel" aria-label="全桌集市" data-offer-id={offer.id} data-revision={offer.revision}>
+  return <section id={view.rush ? "table-market-" + offer.from : "table-market"} className="table-market private-panel" aria-label="全桌集市" data-offer-id={offer.id} data-revision={offer.revision}>
     <header className="market-header"><h2>全桌集市</h2><span>{mine ? "我的报价" : <><SeatName seat={view.seats[offer.from]} /> 的报价</>}</span></header>
     <dl className="market-terms"><div><dt>你给出</dt><dd><Terms bundle={mine ? offer.give : offer.want} /></dd></div>
       <div><dt>你得到</dt><dd><Terms bundle={mine ? offer.want : offer.give} /></dd></div></dl>
@@ -151,12 +151,18 @@ export function TableMarket({ expanded, ...props }: Controls & { expanded: boole
   const { view } = props;
   const offer = view.you.marketOffer;
   if (offer) return <Listing key={offer.id} {...props} offer={offer} />;
-  if (!view.you.actions.canTrade) return null;
-  return <details open={expanded || undefined} className="table-market private-panel" id="table-market">
-    <summary className="market-header" tabIndex={expanded ? -1 : undefined}
-      onClick={expanded ? event => event.preventDefault() : undefined}>
-      <h2>全桌集市</h2><span>发起报价</span>
-    </summary>
-    <OfferForm {...props} />
-  </details>;
+  const listings = view.you.listings ?? [];
+  const own = listings.find(o => o.from === view.you.seatId);
+  const alwaysOpen = expanded && !listings.length;
+  return <>
+    {own && <Listing key={own.id} {...props} offer={own} />}
+    {listings.filter(o => o !== own).map(o => <Listing key={o.id} {...props} offer={o} />)}
+    {!own && view.you.actions.canTrade && <details open={alwaysOpen || undefined} className="table-market private-panel" id="table-market">
+      <summary className="market-header" tabIndex={alwaysOpen ? -1 : undefined}
+        onClick={alwaysOpen ? event => event.preventDefault() : undefined}>
+        <h2>全桌集市</h2><span>发起报价</span>
+      </summary>
+      <OfferForm {...props} />
+    </details>}
+  </>;
 }

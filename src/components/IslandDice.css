@@ -73,9 +73,10 @@
 .island-dice__pad[data-pressed="true"] img + img {
   transform: translate(var(--dice-x, 0px), calc(var(--dice-y, 0px) - 7px)) rotate(17deg);
 }
-.island-dice__caption { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-top: 2px; }
+.island-dice__caption { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 2px 6px; margin-top: 2px; }
 .island-dice__caption > span { font-size: .85rem; font-variant-numeric: tabular-nums; }
 .island-dice__settings { display: inline-flex; gap: 4px; }
+.island-dice__size { display: inline-flex; align-items: center; justify-content: center; gap: 4px; }
 .island-dice__settings button {
   appearance: none;
   border: 0;

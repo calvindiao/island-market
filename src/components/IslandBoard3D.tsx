@@ -213,7 +213,7 @@ export default function IslandBoard3D(props: IslandBoard3DProps) {
           const traveler = current.board.animateTraveler(motion.matches ? Infinity : now);
           const moving = current.board.animatePiece(now) || (!!traveler && traveler.wait <= 0);
           // Leave the GPU to the full-screen dice while they cover the island.
-          const covered = !!document.querySelector(".table-throw");
+          const covered = !!document.querySelector('.table-throw[data-size="full"]');
           const animate = !motion.matches && !detailTimer && !covered;
           let harvesting = false;
           if (sceneDirty || moving || animate) {

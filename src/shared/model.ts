@@ -2,6 +2,15 @@ export const RESOURCES = ["wood", "brick", "wool", "grain", "ore"] as const;
 export type Resource = (typeof RESOURCES)[number];
 export type Counts = Record<Resource, number>;
 export type Bundle = Partial<Counts>;
+export type IslandMode = "classic" | "rush" | "tide";
+export type RollInterval = 5 | 8 | 12;
+export const SCORE_GOALS = [10, 15, 16, 17] as const;
+export type ScoreGoal = (typeof SCORE_GOALS)[number];
+export interface IslandOptions {
+  mode?: IslandMode;
+  interval?: RollInterval;
+  goal?: ScoreGoal;
+}
 export type SeatCount = 4 | 5 | 6 | 7 | 8;
 export type SeatId = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7;
 export type Terrain = Resource | "desert";
@@ -46,6 +55,7 @@ export const COSTS = {
 
 export const PIECE_LIMITS = { road: 15, settlement: 5, city: 4 };
 export const WINNING_SCORE = 10;
+export const FESTIVAL_PRICE = 6;
 
 export type DevelopmentKind = "knight" | "victory-point" | "road-building" | "year-of-plenty" | "monopoly";
 export const DEVELOPMENT_LABEL: Record<DevelopmentKind, string> = {
@@ -135,7 +145,7 @@ export interface Winner {
 
 export type EventKind = "join" | "start" | "settlement" | "road" | "city" | "roll" | "discard"
   | "robber" | "steal" | "trade" | "bank-trade" | "buy-development" | "play-development"
-  | "end-turn" | "pause" | "resume" | "finish";
+  | "celebrate" | "tide-trade" | "end-turn" | "pause" | "resume" | "finish";
 export interface PublicEvent {
   pieceId?: string;
   kind: EventKind;
@@ -146,13 +156,28 @@ export interface PublicSeat {
   id: SeatId;
   name: string;
   score: number;
+  festivals?: number;
   resourceCount: number;
   developmentCount: number;
   knights: number;
   roadLength: number;
 }
 
+export interface RushView {
+  interval: RollInterval;
+  nextRobber: SeatId;
+  votes: SeatId[];
+}
+
+export interface TideView {
+  cargo: [Resource, Resource];
+  served: SeatId[];
+}
+
 export interface PublicState {
+  goal?: ScoreGoal;
+  rush?: RushView;
+  tide?: TideView;
   protocolVersion: 1;
   gameKind: "island";
   gameId: string;
@@ -184,6 +209,11 @@ export interface PublicState {
   event: PublicEvent | null;
 }
 export interface AvailableActions {
+  canCelebrate?: boolean;
+  plentyCount?: 0 | 1 | 2;
+  developmentPlayed?: true;
+  canVote?: boolean;
+  canShip?: boolean;
   settlements: string[];
   roads: string[];
   cities: string[];
@@ -207,6 +237,7 @@ export type TableOffer = Pick<MarketOffer, "from" | "give" | "want">;
 export interface PublicView extends PublicState {
   viewer: "public";
   tableOffer?: TableOffer;
+  listings?: TableOffer[];
 }
 export interface PlayerView extends PublicState {
   viewer: "player";
@@ -219,6 +250,7 @@ export interface PlayerView extends PublicState {
     hiddenPoints: number;
     offers: TradeOffer[];
     marketOffer?: MarketOffer;
+    listings?: MarketOffer[];
     lastTheft: Theft | null;
     actions: AvailableActions;
   };
@@ -230,6 +262,18 @@ export function emptyCounts(): Counts {
 }
 export function countCards(cards: Bundle): number {
   return RESOURCES.reduce((sum, resource) => sum + (cards[resource] ?? 0), 0);
+}
+// Both the preview and server payment draw one card at a time, breaking ties in
+// RESOURCES order. A short hand can only preview the cards already available.
+export function festivalCost(hand: Counts): Counts {
+  const cost = emptyCounts();
+  for (let i = 0; i < FESTIVAL_PRICE; i++) {
+    const item = RESOURCES.reduce((best, next) =>
+      hand[next] - cost[next] > hand[best] - cost[best] ? next : best);
+    if (hand[item] === cost[item]) break;
+    cost[item]++;
+  }
+  return cost;
 }
 export function canPay(hand: Counts, cost: Bundle): boolean {
   return RESOURCES.every((resource) => hand[resource] >= (cost[resource] ?? 0));

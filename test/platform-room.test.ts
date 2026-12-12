@@ -564,3 +564,120 @@ test("map and seat selection is validated before creation and an open room survi
     peers.forEach((peer) => peer.close());
   }
 });
+
+test("Rush keeps one durable clock across votes, pause and a disconnected table", { timeout: 35_000 }, async () => {
+  const { maps } = JSON.parse(await readFile(new URL("../island-maps.json", import.meta.url), "utf8"));
+  const setup = { name: "船长", mapId: maps[0].id, mode: "rush", interval: 5, goal: 17 };
+  for (const invalid of [{ interval: 0 }, { mode: "tide" }, { goal: 11 }, { mode: "classic" }]) {
+    assert.equal((await post("/api/rooms", { ...setup, ...invalid })).status, 400);
+  }
+  const host = await joined(await post("/api/rooms", setup));
+  const members = [host];
+  for (const name of ["白帆", "青松", "赤陶"]) {
+    members.push(await joined(await post(path(host.roomCode, "join"), { name, invite: host.invite })));
+  }
+  const store = await storage(host.roomCode);
+  const open = (cookie?: string) => new Peer(host.roomCode, { gameId: host.gameId, tabId: randomUUID(), pendingIds: [] }, cookie);
+  const players = members.map(m => open(m.cookie));
+  const screen = open();
+  const sockets = [screen, ...players];
+  const current = () => {
+    const state = screen.view!;
+    assert(state.gameKind === "island" && state.viewer === "public" && state.rush);
+    assert.equal(state.goal, 17);
+    assert(!("you" in state));
+    return state;
+  };
+  const act = async (seat: number, cmd: PlatformAction) => {
+    const receipt = await players[seat].command(action(current(), cmd));
+    assert(receipt.ok, JSON.stringify(receipt));
+    await screen.at(receipt.version);
+    return current();
+  };
+  try {
+    await Promise.all(sockets.map(s => s.sync()));
+    await act(0, { type: "start" });
+    for (const { vertexId, roadEdgeId } of maps[0].checks.openingExample) {
+      const seat = current().actor!;
+      await act(seat, { type: "place-settlement", vertexId });
+      await act(seat, { type: "place-road", edgeId: roadEdgeId });
+    }
+    let state = current();
+    assert.equal(state.phase, "action");
+    assert.equal(state.actor, null);
+    assert.equal(await store.readAlarm(), state.deadlineAt);
+    assert.equal((await players[1].command(action(state, { type: "roll" }))).ok, false);
+    await act(0, { type: "pause" });
+    assert.equal(await store.readAlarm(), null);
+    state = await act(0, { type: "resume" });
+    const ballot = { type: "vote-roll", turn: state.turn, ready: true } as const;
+    for (let seat = 0; seat < 3; seat++) {
+      const vote = await act(seat, ballot);
+      assert.equal(vote.rush!.votes.length, seat + 1);
+      assert.equal(await store.readAlarm(), state.deadlineAt);
+    }
+    const early = await act(3, ballot);
+    assert.equal(early.turn, state.turn + 1);
+    assert.deepEqual(early.rush!.votes, []);
+    assert.equal((await players[3].command(action(early, ballot))).ok, false);
+    const settleSeven = async () => {
+      for (const player of players) {
+        const view = await player.at(current().version);
+        assert(view.gameKind === "island" && view.viewer === "player");
+        const discard = view.you.actions.discard;
+        if (!discard) continue;
+        const cards: Record<string, number> = {};
+        let left = discard.count;
+        for (const [resource, amount] of Object.entries(view.you.hand)) {
+          if (amount && left) left -= (cards[resource] = Math.min(amount, left));
+        }
+        await act(view.you.seatId, { type: "discard", requestId: discard.id, cards });
+      }
+      if (current().phase === "robber") {
+        const seat = current().actor!;
+        const view = await players[seat].at(current().version);
+        assert(view.gameKind === "island" && view.viewer === "player");
+        await act(seat, { type: "move-robber", tileId: view.you.actions.robberTiles[0] });
+      }
+      if (current().phase === "steal") {
+        const seat = current().actor!;
+        const view = await players[seat].at(current().version);
+        assert(view.gameKind === "island" && view.viewer === "player");
+        await act(seat, { type: "steal", targetSeatId: view.you.actions.victims[0] });
+      }
+      assert.equal(current().phase, "action");
+    };
+    await settleSeven();
+    const before = current();
+    await screen.at(before.version + 1);
+    assert.equal(current().turn, before.turn + 1);
+    assert.notEqual(current().roll!.id, early.roll!.id);
+    await settleSeven();
+    // Delay the actual alarm, then race a pause against an overdue clock.
+    // A late pause cannot steal the roll. Retries get the same receipt.
+    const overdue = current();
+    await store.armAlarm(overdue.deadlineAt! + 3_000);
+    await delay(Math.max(0, overdue.deadlineAt! + 60 - Date.now()));
+    const late = action(overdue, { type: "pause" });
+    const receipt = await players[0].command(late);
+    assert.deepEqual(receipt, { id: late.id, version: overdue.version + 1, ok: false, error: "stale-phase" });
+    assert.deepEqual(await players[0].command(late), receipt);
+    await screen.at(receipt.version);
+    assert.equal(current().turn, overdue.turn + 1);
+    assert.equal(current().pausedRemainingMs, null);
+    assert.equal(await store.readAlarm(), current().deadlineAt);
+    await settleSeven();
+    const last = current();
+    players.forEach(p => p.close());
+    await until(async () => await store.readAlarm() === null || undefined, "idle clock stopped");
+    assert.equal(current().version, last.version);
+    const again = open(host.cookie);
+    sockets.push(again);
+    await again.sync();
+    await screen.at(last.version + 1);
+    assert.equal(current().turn, last.turn + 1);
+    assert.equal(await store.readAlarm(), current().deadlineAt);
+  } finally {
+    sockets.forEach(s => s.close());
+  }
+});

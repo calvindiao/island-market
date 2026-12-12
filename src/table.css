@@ -268,18 +268,18 @@ body:has(.table-shell) {
   #table-roster .score-name { max-width: 9em; }
   .table-controls details.private-panel { padding-block: 5px; }
   .table-controls .development-cards summary { min-height: 44px; }
-  /* Idle dice still show the exact result and switches but don't displace actions. */
-  .table-shell:not(.public-table, [data-phase=roll]) .island-dice[data-motion=rest] {
+  /* Idle and rapid dice never displace the player's actions. */
+  .table-shell:not(.public-table, [data-phase=roll]) .island-dice:is([data-motion=rest], [data-rapid]) {
     display: grid;
     align-items: center;
     grid-template-columns: minmax(0, 1fr) 42%;
     gap: 0 9px;
   }
-  .table-shell:not(.public-table, [data-phase=roll]) .island-dice[data-motion=rest] .island-dice__pad {
+  .table-shell:not(.public-table, [data-phase=roll]) .island-dice:is([data-motion=rest], [data-rapid]) .island-dice__pad {
     grid-area: 1 / 2 / 3;
     height: 85px;
   }
-  .table-shell:not(.public-table, [data-phase=roll]) .island-dice[data-motion=rest] .island-dice__flat img { width: 31px; }
+  .table-shell:not(.public-table, [data-phase=roll]) .island-dice:is([data-motion=rest], [data-rapid]) .island-dice__flat img { width: 31px; }
   .table-shell .island-dice__caption { flex-wrap: wrap; }
   .table-shell .island-dice__caption > span { font-size: 13px; }
   .table-shell:not([data-phase=roll]) .island-dice[data-motion=rest][data-roll-id=""] .island-dice__caption > span { display: none; }
@@ -298,7 +298,7 @@ body:has(.table-shell) {
   .table-shell:has(.turn-actions) #table-roster .score-seat { min-height: 39px; padding-block: 3px; }
   .table-controls:has(.turn-actions) .table-sheet-body > section { padding-block: 7px; }
   .table-controls:has(.turn-actions) .table-sheet-body > details { padding-block: 2px; }
-  .table-controls:has(.turn-actions) .dice-panel .island-dice[data-motion=rest] .island-dice__pad { height: 70px; }
+  .table-controls:has(.turn-actions) .dice-panel .island-dice:is([data-motion=rest], [data-rapid]) .island-dice__pad { height: 70px; }
   .table-controls .build-actions { margin-top: 6px; gap: 5px; }
   .table-controls .build-action { padding: 3px; }
   .table-controls .trade-tabs { margin-top: 5px; }

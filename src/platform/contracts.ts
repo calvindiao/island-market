@@ -1,8 +1,8 @@
-import type { SeatCount, SeatId } from "../shared/model";
+import type { IslandOptions, SeatCount, SeatId } from "../shared/model";
 import type { ErrorCode, GameKind, PlatformCommand, PlatformView } from "../shared/protocol";
 
 export type RoomSetup = { seatCount: SeatCount } & (
-  | { gameKind: "island"; mapId: string; practice?: boolean }
+  | ({ gameKind: "island"; mapId: string; practice?: boolean } & IslandOptions)
   | { gameKind: "number-cove" }
 );
 

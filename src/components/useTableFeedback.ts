@@ -21,6 +21,7 @@ function useTimedEffect<T extends { started: number }>(duration: number) {
 }
 
 export function useTableFeedback(view: View, syncKey: number, map: IslandMap, reduced: boolean) {
+  const [festival, setFestival] = useTimedEffect<{ seat: number; started: number }>(1800);
   const [piece, setPiece] = useTimedEffect<PieceArrival>(500);
   const [robberMove, setRobberMove] = useTimedEffect<RobberMove>(ROBBER_MOVE_MS);
   const [deal, setDeal] = useTimedEffect<Deal>(2200);
@@ -32,6 +33,7 @@ export function useTableFeedback(view: View, syncKey: number, map: IslandMap, re
     const prior = previous.current;
     previous.current = { view, syncKey };
     if (prior.syncKey !== syncKey || prior.view.gameId !== view.gameId || document.hidden) {
+      setFestival(undefined);
       setPiece(undefined);
       setRobberMove(undefined);
       setLanded(undefined);
@@ -42,6 +44,8 @@ export function useTableFeedback(view: View, syncKey: number, map: IslandMap, re
     }
     if (prior.view.version === view.version) return;
     const now = performance.now();
+    const host = view.seats.find(seat => (seat.festivals ?? 0) > (prior.view.seats[seat.id]?.festivals ?? 0));
+    if (host) setFestival({ seat: host.id, started: now });
     const event = view.event;
     const id = event?.pieceId;
     if (id && (prior.view.roads[id] !== view.roads[id] ||
@@ -78,7 +82,7 @@ export function useTableFeedback(view: View, syncKey: number, map: IslandMap, re
   }, [landed, syncKey]);
   const production = landed && landed.syncKey === syncKey && landed.id === view.roll?.id ? view.roll.production : undefined;
   return {
-    piece, deal, robberMove, production, productionStart: production?.tiles.length ? landed?.started : undefined,
+    piece, festival, deal, robberMove, production, productionStart: production?.tiles.length ? landed?.started : undefined,
     onLanded: (id: string) => setLanded({ id, syncKey, started: performance.now() }),
   };
 }

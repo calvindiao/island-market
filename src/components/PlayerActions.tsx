@@ -1,23 +1,14 @@
 import { useState } from "react";
+import { DevelopmentCards, PurchaseReceipt } from "./DevelopmentCards";
+import { TideShip } from "./IslandModes";
 import { ResourceImage, SeatName, TableMarket } from "./TableMarket";
 import {
-  canPay, COSTS, countCards, DEVELOPMENT_LABEL, emptyCounts, RESOURCE_LABEL, RESOURCES,
+  canPay, COSTS, countCards, FESTIVAL_PRICE, festivalCost, emptyCounts, RESOURCE_LABEL, RESOURCES,
 } from "../shared/model";
-import type { Bundle, Counts, DevelopmentCard, DevelopmentKind, PlayerView, Resource, SeatId } from "../shared/model";
+import type { Bundle, Counts, PlayerView, Resource, SeatId } from "../shared/model";
 import type { Action } from "../shared/protocol";
 
 const ASSETS = "/assets/island/svg";
-const DEVELOPMENT_ICON: Record<DevelopmentKind, string> = {
-  knight: "knight", "victory-point": "victory_point", "road-building": "road_building",
-  "year-of-plenty": "harvest", monopoly: "monopoly",
-};
-const DEVELOPMENT_RULE: Record<DevelopmentKind, string> = {
-  knight: "移动盗贼并随机抽取相邻玩家的一张资源。",
-  "victory-point": "计入自己的暗分，达到获胜条件时结算。",
-  "road-building": "免费铺设最多两条合法道路。",
-  "year-of-plenty": "从银行领取两张资源，可以选同种。",
-  monopoly: "选一种资源，其他玩家交出该资源的全部手牌。",
-};
 
 export type BuildMode = "road" | "settlement" | "city";
 interface Controls {
@@ -106,17 +97,16 @@ function DiscardForm({ view, locked, send }: Controls) {
   </section>;
 }
 
-function ResourceSelect({ value, onChange, label, optional = false, disabled }: {
+function ResourceSelect({ value, onChange, label, disabled }: {
   value: Resource | "";
   onChange: (value: Resource | "") => void;
   label: string;
-  optional?: boolean;
   disabled: boolean;
 }) {
   return <label className="field">
     <span>{label}</span>
     <select value={value} onChange={(event) => onChange(event.target.value as Resource | "")} disabled={disabled}>
-      <option value="">{optional ? "只领取一张" : "选择资源"}</option>
+      <option value="">选择资源</option>
       {RESOURCES.map((resource) => <option key={resource} value={resource}>{RESOURCE_LABEL[resource]}</option>)}
     </select>
   </label>;
@@ -171,52 +161,6 @@ function LegacyOffers({ view, locked, send }: Controls) {
   </section>;
 }
 
-function CardForm({ card, locked, send }: { card: DevelopmentCard; locked: boolean; send: Controls["send"] }) {
-  const [first, setFirst] = useState<Resource | "">("");
-  const [second, setSecond] = useState<Resource | "">("");
-  const monopoly = card.kind === "monopoly";
-  return <form className="card-form" onSubmit={(event) => {
-    event.preventDefault();
-    if (!first || locked) return;
-    send(monopoly
-      ? { type: "play-development", cardId: card.id, resource: first }
-      : { type: "play-development", cardId: card.id, resources: second ? [first, second] : [first] });
-  }}>
-    <div className="field-grid">
-      <ResourceSelect value={first} onChange={setFirst} label={monopoly ? "指定资源" : "第一张资源"} disabled={locked} />
-      {!monopoly && <ResourceSelect value={second} onChange={setSecond} label="第二张资源" optional disabled={locked} />}
-    </div>
-    <button type="submit" className="primary" disabled={locked || !first}>确认{DEVELOPMENT_LABEL[card.kind]}</button>
-  </form>;
-}
-
-function DevelopmentCards({ view, locked, send }: Controls) {
-  const [select, setSelect] = useState<string | null>(null);
-  const { development, actions } = view.you;
-  const playable = new Set(actions.playCardIds);
-  return <details className="private-panel development-cards" open={development.length > 0 ? true : undefined}>
-    <summary><strong>发展卡</strong><span>{development.length} 张</span></summary>
-    {development.length === 0 ? <p className="private-note">买到的发展卡会出现在这里。</p> :
-      development.map((card) => {
-        const special = card.kind === "monopoly" || card.kind === "year-of-plenty";
-        const canPlay = playable.has(card.id);
-        return <article key={card.id} className="development-card" data-card-kind={card.kind}>
-          <div className="development-card-row">
-            <img src={`${ASSETS}/development/${DEVELOPMENT_ICON[card.kind]}.svg`} alt="" />
-            <div><h3>{DEVELOPMENT_LABEL[card.kind]}</h3><p>{DEVELOPMENT_RULE[card.kind]}</p></div>
-            {card.kind === "victory-point" ? <span className="card-flag">+1 暗分</span> :
-              <button className="secondary" type="button" disabled={locked || !canPlay}
-                aria-label={`打出${DEVELOPMENT_LABEL[card.kind]}`}
-                onClick={() => special ? setSelect(select === card.id ? null : card.id) : send({ type: "play-development", cardId: card.id })}>
-                {canPlay ? (select === card.id ? "收起" : "打出") : card.boughtTurn === view.turn ? "本回合购入" : "暂不可用"}
-              </button>}
-          </div>
-          {select === card.id && special && canPlay && <CardForm card={card} locked={locked} send={send} />}
-        </article>;
-      })}
-  </details>;
-}
-
 function BuildActions({ view, locked, send, mode, choose }: Controls & { mode: BuildMode | null; choose: (mode: BuildMode | null) => void }) {
   const actions = view.you.actions;
   const options = [
@@ -243,13 +187,14 @@ function BuildActions({ view, locked, send, mode, choose }: Controls & { mode: B
   </div>;
 }
 
-export function PlayerActions({ view, locked, send, mode, choose, marketOpen }: Controls & { marketOpen: boolean; mode: BuildMode | null; choose: (mode: BuildMode | null) => void }) {
+export function PlayerActions({ view, locked, send, mode, choose, marketOpen, roomMessage }: Controls & { roomMessage?: string; marketOpen: boolean; mode: BuildMode | null; choose: (mode: BuildMode | null) => void }) {
   const [bankOpen, setBankOpen] = useState(false);
   const { actions } = view.you;
+  const preview = actions.canCelebrate ? festivalCost(view.you.hand) : undefined;
   const trade = view.event?.kind === "trade" ? view.event : null;
-  const regular = view.phase === "action" && view.actor === view.you.seatId;
+  const regular = view.phase === "action" && (view.rush || view.actor === view.you.seatId) && !actions.canSkipRoads && !actions.robberTiles.length;
   const partner = view.turnRole === "partner";
-  const actionHeading = view.seatCount === 4 ? "回合操作" : partner ? "配对行动" : "主行动";
+  const actionHeading = view.rush ? "同时行动" : view.seatCount === 4 ? "回合操作" : partner ? "配对行动" : "主行动";
   const endLabel = view.seatCount === 4 ? "结束回合" : partner ? "结束配对行动" : "结束主行动";
   return <>
     {actions.discard && <DiscardForm key={actions.discard.id} view={view} locked={locked} send={send} />}
@@ -273,12 +218,27 @@ export function PlayerActions({ view, locked, send, mode, choose, marketOpen }: 
       最近成交 · {trade.seatId === view.you.seatId ? "你" : <SeatName seat={view.seats[trade.seatId]} />}
       {" 与 "}{trade.targetSeatId === view.you.seatId ? "你" : <SeatName seat={view.seats[trade.targetSeatId]} />}
     </p>}
+    <TideShip view={view} locked={locked} send={send} />
     <TableMarket expanded={marketOpen} view={view} locked={locked} send={send} />
     <LegacyOffers view={view} locked={locked} send={send} />
     {regular && <section id="table-actions" className="private-panel turn-actions">
-      <div className="section-heading"><h2>{actionHeading}</h2><button type="button" className="secondary"
-        disabled={locked || !actions.canEnd} onClick={() => send({ type: "end-turn" })}>{endLabel}</button></div>
+      <div className="section-heading"><h2>{actionHeading}</h2>{!view.rush && <button type="button" className="secondary"
+        disabled={locked || !actions.canEnd} onClick={() => send({ type: "end-turn" })}>{endLabel}</button>}</div>
       <BuildActions view={view} locked={locked} send={send} mode={mode} choose={choose} />
+      {(view.goal ?? 10) > 10 && <div className="festival">
+        <button type="button" className="secondary" disabled={locked || !actions.canCelebrate}
+          onClick={() => send({ type: "celebrate", preview })}>
+          <svg width="26" height="24" viewBox="0 0 32 28" fill="none" stroke="#083651" strokeWidth="1.5" strokeLinejoin="round" aria-hidden="true">
+            <path d="M2 24 7 7l14 12Z" fill="#ffc849"/><path d="m6 12 10 9-6 1-5-6z" fill="#f1684a"/>
+            <path d="M6 7c5-5 21 10 15 13S2 10 6 7Z" fill="#f1884b"/>
+            <path d="M13 13c12-18-2-7 3-12m1 14Q31 8 30 14" stroke="#0a827d" strokeWidth="2"/>
+            <path fill="#ffd14c" d="m23 1 2 3 4 1-3 2 1 4-4-2-3 2 1-4-3-2 4-1Z"/>
+          </svg>办庆典 +1 分</button>
+        {preview
+          ? <div><small>消耗</small><BundleDisplay bundle={preview} /></div>
+          : <small>{locked ? "需要 6 张资源" : `还差 ${FESTIVAL_PRICE - countCards(view.you.hand)} 张资源`}</small>}
+      </div>}
+      <PurchaseReceipt view={view} />
       <div className="inline-actions trade-tabs">
         <button type="button" className="secondary" aria-pressed={bankOpen} disabled={locked || !actions.canBankTrade}
           onClick={() => setBankOpen(!bankOpen)}>银行交易</button>
@@ -290,6 +250,6 @@ export function PlayerActions({ view, locked, send, mode, choose, marketOpen }: 
       <p>还有 {view.freeRoadsRemaining} 条免费道路可铺。</p>
       <button type="button" className="secondary" disabled={locked} onClick={() => send({ type: "skip-free-roads" })}>结束铺路</button>
     </section>}
-    {view.phase !== "finished" && <DevelopmentCards view={view} locked={locked} send={send} />}
+    {view.phase !== "finished" && <DevelopmentCards view={view} locked={locked} send={send} roomMessage={roomMessage} />}
   </>;
 }

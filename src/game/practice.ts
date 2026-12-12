@@ -1,14 +1,14 @@
 import type { GameSnapshot, RuleInput } from "../platform/contracts";
 import { canPay, countCards } from "../shared/model";
-import type { IslandMap, PlayerView, SeatId } from "../shared/model";
+import type { IslandMap, IslandOptions, PlayerView, SeatId } from "../shared/model";
 import type { Action } from "../shared/protocol";
 import { projectView } from "./projection";
 import { applyCommand, createSnapshot, joinSnapshot } from "./rules";
 import type { Snapshot } from "./rules";
-import { chooseAction, chooseDiscard } from "./strategy";
+import { chooseAction, chooseDiscard, harvestKey } from "./strategy";
 
-export function createPractice(map: IslandMap, name: string, input: RuleInput): Snapshot {
-  let state = createSnapshot(map, name, input, 4);
+export function createPractice(map: IslandMap, name: string, input: RuleInput, options: IslandOptions = {}): Snapshot {
+  let state = createSnapshot(map, name, input, 4, options);
   state.practice = true;
   for (const name of ["电脑·白帆", "电脑·青松", "电脑·赤陶"]) {
     state = joinSnapshot(state, name)!.state;
@@ -27,6 +27,12 @@ export function isPractice(state: GameSnapshot): state is Snapshot {
 export function nextComputerSeat(state: Snapshot): SeatId | null {
   if (!state.practice || state.pausedRemainingMs !== null || state.phase === "finished") return null;
   if (state.phase === "discard") return state.seats.find(({ id }) => id !== 0 && state.discards[id])?.id ?? null;
+  if (state.rush && state.phase === "action") {
+    const { votes, listings } = state.rush;
+    const bots = state.seats.slice(1);
+    const reply = bots.find(({ id }) => listings.some(offer => offer.from !== id && !offer.responses[id]));
+    return reply?.id ?? bots.find(({ id }) => !votes.includes(id))?.id ?? null;
+  }
   if (state.marketOffer) {
     const market = state.marketOffer;
     const next = state.seats.find(({ id }) => id !== 0 && id !== market.from && !market.responses[id]);
@@ -39,14 +45,17 @@ export function nextComputerSeat(state: Snapshot): SeatId | null {
 export function practiceAction(view: PlayerView, denied = new Set<string>()): Action {
   const discard = view.you.actions.discard;
   if (discard) return { type: "discard", requestId: discard.id, cards: chooseDiscard(view) };
-  const market = view.you.marketOffer;
+  const market = view.you.listings?.find(o => o.from !== view.you.seatId && !o.responses[view.you.seatId])
+    ?? view.you.marketOffer;
   const offer = market && market.from !== view.you.seatId && !market.responses[view.you.seatId] ? market
     : view.you.offers.find(offer => offer.to === view.you.seatId);
   if (offer) {
     const accept = canPay(view.you.hand, offer.want) && countCards(offer.give) >= countCards(offer.want);
     return { type: "respond-trade", offerId: offer.id, revision: offer.revision, response: accept ? "accept" : "decline" };
   }
-  return chooseAction(view, denied);
+  const action = chooseAction(view, denied);
+  if (view.rush && action.type === "end-turn") return { type: "vote-roll", ready: true, turn: view.turn };
+  return action;
 }
 
 export function playComputer(state: Snapshot, input: RuleInput) {
@@ -64,9 +73,10 @@ export function playComputer(state: Snapshot, input: RuleInput) {
       action = { ...action, response: "decline" };
       continue;
     }
-    // Bank stocks are private. Try each rejected exchange or card only once for this decision.
-    const key = action.type === "bank-trade" ? action.give + ":" + action.want
-      : action.type === "play-development" ? action.cardId : null;
+    // A rejected harvest reveals only that this particular combination is unavailable.
+    const key = action.type === "tide-trade" ? "tide:" + action.want
+      : action.type === "bank-trade" ? action.give + ":" + action.want
+      : action.type === "play-development" && action.resources ? harvestKey(action.resources) : null;
     if (result.error !== "bank-unavailable" || !key || denied.has(key)) throw Error("Illegal computer action: " + result.error);
     denied.add(key);
     action = practiceAction(view, denied);

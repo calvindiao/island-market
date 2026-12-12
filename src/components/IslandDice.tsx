@@ -1,4 +1,5 @@
 import type { DiceLaunch, ShakeFrame } from "../shared/protocol";
+import { Maximize, Minimize } from "lucide-react";
 import type { DiceTrack } from "../client/DiceTrack";
 import { DiceHeading } from "./DiceHeading";
 import { useLayoutEffect, useEffect, useRef, useState, useEffectEvent } from "react";
@@ -23,6 +24,7 @@ export interface IslandDiceProps {
   onLanded?: (id: string) => void;
   onRoll: (launch?: DiceLaunch) => void | Promise<unknown>;
   reducedMotion?: boolean;
+  rapid?: boolean;
   disabled?: boolean;
   /** Changes on an authoritative reconnect snapshot. These faces are shown silently. */
   syncKey?: number | string;
@@ -36,8 +38,14 @@ function remember(key: string, enabled: boolean) {
 }
 
 const restFaces: DiceFaces = [1, 1];
-export function IslandDice({ roll, roller, canRoll, onRoll, onLanded, shortcut, shakingPlayer, onShake, shakeTrack, launch, disabled = false, reducedMotion = false, syncKey = 0 }: IslandDiceProps) {
+export function IslandDice({ roll, roller, canRoll, onRoll, onLanded, shortcut, shakingPlayer, onShake, shakeTrack, launch, disabled = false, reducedMotion = false, rapid = false, syncKey = 0 }: IslandDiceProps) {
   const [preferFlat, setPreferFlat] = useState(() => remembered("flat"));
+  const [preferFull, setPreferFull] = useState(() => remembered("full"));
+  const full = !rapid && preferFull;
+  function toggleSize() {
+    remember("full", !full);
+    setPreferFull(!full);
+  }
   const [muted, setMuted] = useState(() => remembered("muted"));
   const [systemReduced, setSystemReduced] = useState(() => window.matchMedia("(prefers-reduced-motion: reduce)").matches);
   const [failed, setFailed] = useState(false);
@@ -69,6 +77,9 @@ export function IslandDice({ roll, roller, canRoll, onRoll, onLanded, shortcut, 
   const useCanvas = !preferFlat && !simpleMotion && !failed;
   const currentId = roll?.id ?? null;
   const faces = roll?.dice ?? restFaces;
+  // Keep a compact throw's walls constant as panels open and close. Other
+  // viewers receive these same bounds, even when they play it full-screen.
+  const trayAspect = () => full ? window.innerWidth / window.innerHeight : 1.35;
   function rattle(force: number) {
     const now = performance.now();
     if (muteRef.current || document.hidden || now - lastRattle.current < 66) return;
@@ -77,7 +88,7 @@ export function IslandDice({ roll, roller, canRoll, onRoll, onLanded, shortcut, 
     rattleClip.current = 1 - rattleClip.current;
   }
   function grab(now: number, automatic = false) {
-    motion.resize(window.innerWidth / window.innerHeight);
+    motion.resize(trayAspect());
     motion.grab(now, currentFaces.current, automatic);
   }
   function swing(dx: number, dy: number, vx: number, vy: number) {
@@ -206,12 +217,16 @@ export function IslandDice({ roll, roller, canRoll, onRoll, onLanded, shortcut, 
     currentFaces.current = faces;
     const changed = prior.id !== currentId;
     const recovered = prior.syncKey !== syncKey;
-    if (!changed && !recovered && !simpleMotion) return;
+    // A quick opponent can finish before the prior result fades out.
+    // Accept the new roller's first tap or live motion immediately.
+    const handoff = (canRoll || !!shakingPlayer) && !simpleMotion && (changed || phase !== null);
+    if (!changed && !recovered && !simpleMotion && !handoff) return;
     clearWait();
     stopEffects();
-    if (!currentId || !changed || recovered || document.hidden) {
+    if (!currentId || !changed || recovered || document.hidden || handoff) {
       motion.reset();
       scene.current?.settle(faces);
+      if (handoff && currentId && !recovered && !document.hidden) onLanded?.(currentId);
       return;
     }
     const impact = (index: number, volume?: number) => {
@@ -229,7 +244,7 @@ export function IslandDice({ roll, roller, canRoll, onRoll, onLanded, shortcut, 
       return;
     }
     const now = performance.now();
-    motion.resize(window.innerWidth / window.innerHeight);
+    motion.resize(trayAspect());
     // A tap, keyboard roll or remote result can arrive without a prior grip.
     if (motion.phase !== "free") released.current = false;
     if (motion.phase === "landing") motion.reset();
@@ -247,7 +262,7 @@ export function IslandDice({ roll, roller, canRoll, onRoll, onLanded, shortcut, 
         onLanded?.(currentId);
       }, DICE_ROLL_MS + RESULT_HOLD_MS),
     ];
-  }, [currentId, syncKey, simpleMotion]);
+  }, [currentId, syncKey, simpleMotion, canRoll, shakingPlayer]);
 
   // One clock for the entire gesture. A late WebGL model samples the same
   // state as the lightweight renderer, including a throw already in flight.
@@ -267,7 +282,7 @@ export function IslandDice({ roll, roller, canRoll, onRoll, onLanded, shortcut, 
     }
     let frame = 0;
     function draw(now: number) {
-      motion.resize(window.innerWidth / window.innerHeight);
+      motion.resize(Math.max(1, host!.clientWidth) / Math.max(1, host!.clientHeight));
       motion.advance(now);
       if (ready && dice) dice.draw(motion, now);
       else drawLightDice(host!, motion);
@@ -286,7 +301,10 @@ export function IslandDice({ roll, roller, canRoll, onRoll, onLanded, shortcut, 
       if (displayPhase !== "landed" && !document.hidden) frame = requestAnimationFrame(draw);
     }
     draw(performance.now());
-    return () => cancelAnimationFrame(frame);
+    if (displayPhase !== "landed") return () => cancelAnimationFrame(frame);
+    const fit = new ResizeObserver(() => draw(performance.now()));
+    fit.observe(host);
+    return () => fit.disconnect();
   }, [displayPhase, ready, syncKey, simpleMotion, motion, shakeTrack]);
 
   function submit(armed = false) {
@@ -328,7 +346,8 @@ export function IslandDice({ roll, roller, canRoll, onRoll, onLanded, shortcut, 
   if (waiting || playing) caption = "正在投骰…";
   const showCanvas = ready && useCanvas;
   return <form id="table-roll" onSubmit={event => { event.preventDefault(); submit(); }} className="island-dice" aria-label="骰盘" data-view={showCanvas ? "3d" : "2d"}
-      data-motion={playing ? "rolling" : liveShake ? "shaking" : "rest"} data-roll-id={currentId ?? ""}>
+      data-rapid={rapid || undefined} data-motion={simpleMotion ? liveShake ? "shaking" : "rest" : displayPhase ?? "rest"}
+      data-roll-id={currentId ?? ""}>
     <DiceHeading rolling={playing} total={roll && !playing ? faces[0] + faces[1] : undefined} />
     <button ref={pad} type="button" className="island-dice__pad" aria-label="投骰"
         disabled={!canRoll || disabled || waiting} data-pressed={(pressed || phone.shaking) && !simpleMotion}
@@ -341,6 +360,10 @@ export function IslandDice({ roll, roller, canRoll, onRoll, onLanded, shortcut, 
     <div className="island-dice__caption">
       <span role="status" aria-live="polite">{caption}</span>
       <div className="island-dice__settings">
+        {!simpleMotion && !rapid && <button type="button" className="island-dice__size" onClick={toggleSize}
+          aria-label={full ? "切换到小窗投骰" : "切换到全屏投骰"}>
+          {full ? <Minimize size={14} /> : <Maximize size={14} />}{full ? "小窗" : "全屏"}
+        </button>}
         {!simpleMotion && <button type="button" onClick={toggleView} aria-label={useCanvas ? "使用轻量骰子" : "使用三维骰子"}>{useCanvas ? "切换 2D" : "切换 3D"}</button>}
         <button type="button" onClick={toggleSound} aria-label={muted ? "打开骰子音效" : "关闭骰子音效"} aria-pressed={!muted}>{muted ? "静音" : "有声"}</button>
       </div>
@@ -351,8 +374,9 @@ export function IslandDice({ roll, roller, canRoll, onRoll, onLanded, shortcut, 
       {phone.notice && <small role="status">{phone.notice}</small>}
     </div>}
     {displayPhase && <TableDiceThrow roller={displayPhase === "shaking" ? shakingPlayer : roller}
-      dice={faces} phase={displayPhase} stage={stage} useModel={showCanvas} reduced={simpleMotion}
-      onDismiss={shakingPlayer ? () => setDismissed(true) : undefined}
+      dice={faces} phase={displayPhase} stage={stage} pad={pad} useModel={showCanvas} reduced={simpleMotion}
+      full={full} onResize={rapid ? undefined : toggleSize}
+      onDismiss={!rapid && shakingPlayer ? () => setDismissed(true) : undefined}
       hint={phone.shaking ? "停稳后掷出" : "松手掷出"} />}
   </form>;
 }

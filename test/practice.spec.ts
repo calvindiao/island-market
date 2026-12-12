@@ -189,8 +189,12 @@ for (const mobile of [false, true]) {
         const floatingDice = page.locator(".table-throw");
         await expect(floatingDice).toBeInViewport();
         await expect(floatingDice).toHaveAttribute("data-phase-dice", "rolling");
-        const fullScreen = await floatingDice.boundingBox();
-        expect(fullScreen).toEqual({ x: 0, y: 0, ...page.viewportSize() });
+        await expect(floatingDice).toHaveAttribute("data-size", "small");
+        const compact = (await floatingDice.boundingBox())!;
+        const roster = (await page.locator("#table-roster").boundingBox())!;
+        const clock = (await page.locator(".deadline").boundingBox())!;
+        expect(compact.y + compact.height).toBeLessThanOrEqual(roster.y);
+        expect(compact.x + compact.width).toBeLessThan(clock.x);
         if (await dice.getAttribute("data-view") === "3d") {
           await expect(floatingDice.locator(".throw-stage canvas")).toBeVisible();
         } else {

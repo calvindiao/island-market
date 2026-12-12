@@ -40,16 +40,36 @@ Open [http://127.0.0.1:8787](http://127.0.0.1:8787). For solo practice, choose I
 
 | Game | What players do |
 | --- | --- |
-| **Island Market** | Place villages and roads, roll for resources, trade, and build toward 10 points. Four-player rooms use 19 tiles, 5–6 use 30, and 7–8 use 37. Each group has eight maps. |
+| **Island Market** | Place villages and roads, roll for resources, trade, and build toward your chosen score. Four-player rooms use 19 tiles, 5–6 use 30, and 7–8 use 37. Each group has eight maps. |
 | **Number Cove** | Secretly pick an integer from 0 to 10. The closest guesses to the group average each earn a point. Highest score after three rounds wins, with ties allowed. |
 
-On your turn, open **集市** (Market), choose what you give and what you want, and send the offer to the table. Phones and the public screen show who is offering which resources and what they want in return. Other players can accept or decline directly on the offer. Each player sees their own five resource counts. The scoreboard shows everyone’s total. The player who made the offer can see each response. Several players can accept, and anyone can reconsider before you confirm. Choose one willing player to exchange cards. Changing the offer clears the previous responses.
+### Pick a pace
+
+Start with **经典** (Classic) and 10 points for a first game. Place two villages and roads in turn order, reversing the order for the second pair. Each village earns one point. Upgrade it to a city for another point and twice the production.
+
+| Mode | What changes after setup |
+| --- | --- |
+| **经典** · Classic | Take turns rolling, trading and building. At 5–8 seats, a second player gets a building step after each main turn. |
+| **极速** · Rush | Everyone can build, trade and play cards at the same time. The server rolls every 5, 8 or 12 seconds. Tap **提前投** to vote for an early roll. Tap again to withdraw. A unanimous vote rolls immediately. |
+| **潮汐航线** · Tide | Play Classic with a visiting ship. After each roll except 7, anyone can give the ship one card of each pictured resource and take one different resource. Each player can visit once per roll, even on someone else’s turn. |
+
+In Rush, a normal roll leaves your offers and building selection open. If two players claim a site, the first legal build accepted by the server wins. Only that player pays. A 7 pauses building and clears offers. Players with more than nine resources discard half, rounded down. The job of moving the robber rotates. The computer completes timed-out opening, discard and robber choices. A knight lets its owner move the robber without pausing the table and steals from a random eligible neighbor.
+
+Use the trophy beside your nickname to choose **10, 15, 16 or 17 points**. The longer games add one way to score after the island fills up. Choose **办庆典** (Host a festival) to spend six cards for one public point. The game picks from your largest piles first and shows the exact cards before you spend them.
+
+Open **手牌** to read the five development cards. You may play one action card per turn or per interval between Rush rolls. Newly bought cards unlock on your next action turn or after the next Rush roll. Victory points count immediately and stay private.
+
+### Play at the table
+
+When trading is available, open **集市** (Market), choose what you give and what you want, and send the offer to the table. Phones and the public screen show who is offering which resources and what they want in return. Other players can accept or decline directly on the offer. Each player sees their own five resource counts. The scoreboard shows everyone’s total. The player who made the offer can see each response. Several players can accept, and anyone can reconsider before you confirm. Choose one willing player to exchange cards. Changing the offer clears the previous responses.
 
 On phones, the bottom bar takes you to the board, hand or market. Its last button changes with the phase, for example to roll the dice or open your turn actions. Island Market starts in 2D. Select **3D** to switch views. Players at one table can use either view. To browse the maps, open `island-map-atlas.html` directly in a browser after cloning.
 
 To open, tap a highlighted circle on the board to place a village, then tap a highlighted edge to build a road. If your tap lands between sites, choose the matching number on the board. You can also use Tab to focus a site and Enter to select it.
 
-Tap the dice tray or the **掷骰子** button to roll immediately. Hold either one and move your finger or mouse to keep shaking. Flick and release to carry your momentum into the throw. A gentle release gives a shorter bounce. Press Escape to cancel a drag. Other players and the shared screen see the same movements, spin and bounces with a slight network delay. The server determines the result on release. Reduced motion skips the animation.
+Dice stay in a small tray by default. In Classic and Tide, use **全屏** or **小窗** on the dice panel. Each device remembers its choice. Rush always uses the compact tray so everyone can keep playing.
+
+For a manual roll, tap the dice tray or the **掷骰子** button to roll immediately. Hold either one and move your finger or mouse to keep shaking. Flick and release to carry your momentum into the throw. A gentle release gives a shorter bounce. Press Escape to cancel a drag. Other players and the shared screen see the same movements, spin and bounces with a slight network delay. The server determines the result on release. Reduced motion skips the animation.
 
 Switch the board to **3D** to see sheep grazing, windmills turning and waves washing ashore. After a roll, watch the tiles that paid out. A lamb hops into the pasture, a tree falls, wheat is bundled, crystals break loose or bricks stack up. The 2D board shows lighter animations. With reduced motion enabled, both boards highlight the producing tiles.
 

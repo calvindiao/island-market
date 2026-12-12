@@ -5,5 +5,6 @@ import "./table.css";
 import "./waiting.css";
 import "./home.css";
 import "./chart.css";
+import "./modes.css";
 
 createRoot(document.getElementById("root")!).render(<App />);

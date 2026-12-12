@@ -1,10 +1,12 @@
 import { geometry } from "../shared/maps";
 import {
-  COSTS, PIECE_LIMITS, RESOURCES, WINNING_SCORE, canPay, countCards, emptyCounts, islandRulesIdForSeats,
+  COSTS, FESTIVAL_PRICE, PIECE_LIMITS, RESOURCES, SCORE_GOALS, WINNING_SCORE,
+  canPay, countCards, emptyCounts, festivalCost, islandRulesIdForSeats,
 } from "../shared/model";
 import type {
   AvailableActions, Building, Bundle, Counts, DevelopmentCard, DevelopmentKind, DiscardRequest,
-  IslandMap, IslandRulesId, MarketOffer, Phase, PublicEvent, Resource, Roll, SeatCount, SeatId, Theft, TradeOffer, TurnRole, Winner,
+  IslandMap, IslandOptions, IslandRulesId, RushView, TideView, MarketOffer, Phase, PublicEvent, Resource, Roll,
+  ScoreGoal, SeatCount, SeatId, Theft, TradeOffer, TurnRole, Winner,
 } from "../shared/model";
 import type { Action, Command, ErrorCode } from "../shared/protocol";
 import { islandRulesForSeats } from "./rule-config";
@@ -13,6 +15,7 @@ import type { IslandRuleConfig } from "./rule-config";
 interface Player {
   id: SeatId;
   name: string;
+  festivals?: number;
   hand: Counts;
   development: (DevelopmentCard & { actionTurnId?: number })[];
   knights: number;
@@ -27,6 +30,13 @@ export interface RuleInput {
 
 export interface Snapshot {
   practice?: true;
+  readonly goal?: ScoreGoal;
+  rush?: RushView & {
+    listings: MarketOffer[];
+    knight: Partial<Record<SeatId, true>>;
+    roads: Partial<Record<SeatId, number>>;
+  };
+  tide?: TideView;
   tradeReply?: { from: SeatId; to: SeatId; phaseId: number; accepted: boolean };
   readonly gameKind: "island";
   readonly schemaVersion: 2;
@@ -78,6 +88,7 @@ type LegacySnapshot = Omit<Snapshot,
 export function migrateIslandSnapshot(raw: unknown): Snapshot {
   if (!raw || typeof raw !== "object") throw new Error("Unsupported island snapshot");
   const saved = raw as Snapshot | LegacySnapshot;
+  if (saved.goal !== undefined && !SCORE_GOALS.includes(saved.goal)) throw new Error("Unsupported island snapshot");
   if (saved.schemaVersion === 2 && saved.gameKind === "island" && saved.rulesVersion === 1 && saved.rules
     && saved.rulesId && saved.rulesId === saved.map?.rulesId) return saved;
   if (saved.schemaVersion !== 1 || saved.rulesVersion !== 1 || saved.rulesId !== "base_4") {
@@ -100,14 +111,26 @@ function createPlayer(id: SeatId, name: string): Player {
   return { id, name, hand: emptyCounts(), development: [], knights: 0, roadLength: 0, playedDevelopmentTurn: null };
 }
 
-export function createSnapshot(map: IslandMap, hostName: string, input: RuleInput, seatCount: SeatCount = 4): Snapshot {
+export function createSnapshot(map: IslandMap, hostName: string, input: RuleInput, seatCount: SeatCount = 4, options: IslandOptions = {}): Snapshot {
   const rulesId = islandRulesIdForSeats(seatCount);
   if (!rulesId || map.rulesId !== rulesId) throw new Error("Map does not match the island seat count");
+  const goal = options.goal ?? WINNING_SCORE;
+  if (!SCORE_GOALS.includes(goal)) throw new Error("Unsupported score goal");
   const rules = islandRulesForSeats(seatCount);
+  if (options.mode === "rush") {
+    Object.assign(rules.deadlines, {
+      "setup-settlement": 30, "setup-road": 12, action: options.interval ?? 5,
+      discard: 12, robber: 10, steal: 6,
+    });
+  }
   const bank = emptyCounts();
   for (const resource of RESOURCES) bank[resource] = rules.bankSize;
   return {
-    gameKind: "island", schemaVersion: 2, rulesId, rulesVersion: 1, seatCount, rules,
+    ...(options.mode === "rush" && { rush: {
+      interval: options.interval ?? 5, nextRobber: 0, votes: [], listings: [], knight: {}, roads: {},
+    } }),
+    ...(options.mode === "tide" && { tide: { cargo: ["wood", "brick"], served: [] } satisfies TideView }),
+    gameKind: "island", schemaVersion: 2, rulesId, rulesVersion: 1, seatCount, rules, goal,
     gameId: input.random.id(), version: 1, map: structuredClone(map),
     seats: [createPlayer(0, hostName)], phase: "lobby", phaseId: 1, actor: null, turn: 0,
     primarySeatId: null, secondarySeatId: null, turnRole: "primary",
@@ -129,6 +152,7 @@ function transition(state: Snapshot, phase: Phase, now: number) {
   if (state.phase === "action") {
     state.offers = [];
     delete state.marketOffer;
+    if (state.rush) state.rush.listings = [];
   }
   state.phase = phase;
   state.phaseId += 1;
@@ -150,6 +174,7 @@ function beginPrimaryTurn(state: Snapshot, seat: SeatId, now: number) {
 
 function resumeAfterEffect(state: Snapshot, now: number) {
   const phase = state.returnPhase ?? "action";
+  if (state.rush) state.actor = null;
   state.returnPhase = null;
   state.freeRoadsRemaining = 0;
   transition(state, phase, now);
@@ -231,8 +256,11 @@ function legalSettlements(state: Snapshot, seat: SeatId, opening: boolean): stri
     && (opening || vertex.edges.some((id) => state.roads[id] === seat)),
   ).map(({ id }) => id);
 }
+function roadsLeft(state: Snapshot, seat: SeatId): number {
+  return PIECE_LIMITS.road - Object.values(state.roads).filter(owner => owner === seat).length;
+}
 function legalRoads(state: Snapshot, seat: SeatId): string[] {
-  if (Object.values(state.roads).filter((owner) => owner === seat).length >= PIECE_LIMITS.road) return [];
+  if (roadsLeft(state, seat) <= 0) return [];
   const board = geometry(state.map);
   if (state.phase === "setup-road" && state.setupVertex) {
     return board.vertices.get(state.setupVertex)!.edges.filter((edgeId) => state.roads[edgeId] === undefined);
@@ -292,22 +320,32 @@ function updateRoadAward(state: Snapshot) {
 
 export function publicScore(state: Snapshot, seat: SeatId): number {
   return countBuildings(state, seat, "settlement") + 2 * countBuildings(state, seat, "city")
+    + (state.seats[seat].festivals ?? 0)
     + (state.awards.longestRoad === seat ? 2 : 0) + (state.awards.largestArmy === seat ? 2 : 0);
 }
 export function hiddenScore(state: Snapshot, seat: SeatId): number {
   return state.seats[seat].development.filter((card) => card.kind === "victory-point").length;
 }
 
-function checkVictory(state: Snapshot, now: number) {
-  if (state.actor === null || state.turn === 0 || state.phase === "finished") return;
-  if (state.rules.partnerOffset === null && state.phase !== "action" && state.phase !== "roll") return;
-  const score = publicScore(state, state.actor) + hiddenScore(state, state.actor);
-  if (score < WINNING_SCORE) return;
-  state.winner = { seatId: state.actor, score };
-  state.event = { kind: "finish", seatId: state.actor };
-  state.returnPhase = null;
-  state.freeRoadsRemaining = 0;
-  transition(state, "finished", now);
+function checkVictory(state: Snapshot, now: number, mover: SeatId) {
+  if (state.turn === 0 || state.phase === "finished") return;
+  // Breaking another player's road may also promote a third player's route.
+  const candidates = state.rush ? [mover, ...state.seats.map(s => s.id).filter(id => id !== mover)] : [state.actor];
+  for (const seat of candidates) {
+    if (seat === null) continue;
+    const score = publicScore(state, seat) + hiddenScore(state, seat);
+    if (score < (state.goal ?? WINNING_SCORE)) continue;
+    state.winner = { seatId: seat, score };
+    state.event = { kind: "finish", seatId: seat };
+    state.returnPhase = null;
+    state.freeRoadsRemaining = 0;
+    if (state.rush) {
+      state.rush.knight = {};
+      state.rush.roads = {};
+    }
+    transition(state, "finished", now);
+    return;
+  }
 }
 
 function victims(state: Snapshot, seat: SeatId): SeatId[] {
@@ -320,6 +358,71 @@ function victims(state: Snapshot, seat: SeatId): SeatId[] {
     }
   }
   return [...candidates].sort();
+}
+
+function steal(state: Snapshot, seat: SeatId, target: SeatId, random: RuleInput["random"]) {
+  const hand = state.seats[target].hand;
+  let index = random.int(countCards(hand));
+  for (const resource of RESOURCES) {
+    if (index < hand[resource]) {
+      hand[resource]--;
+      state.seats[seat].hand[resource]++;
+      state.lastTheft = { id: random.id(), from: target, to: seat, resource };
+      state.event = { kind: "steal", seatId: seat, targetSeatId: target };
+      return;
+    }
+    index -= hand[resource];
+  }
+}
+
+function canShip(state: Snapshot, seat: SeatId) {
+  return state.phase === "action" && !!state.roll?.production && !!state.tide &&
+    !state.tide.served.includes(seat) && state.tide.cargo.every(resource => state.seats[seat].hand[resource] > 0);
+}
+
+function rollDice(state: Snapshot, seat: SeatId, { random, now }: RuleInput) {
+  const { rush, tide } = state;
+  if (rush) {
+    state.turn++;
+    rush.votes = [];
+  }
+  const dice: [number, number] = [random.int(6) + 1, random.int(6) + 1];
+  state.roll = { id: random.id(), dice, seatId: seat, turn: state.turn };
+  const total = dice[0] + dice[1];
+  if (total === 7) {
+    if (rush) {
+      state.actor = rush.nextRobber;
+      rush.nextRobber = ((rush.nextRobber + 1) % state.seatCount) as SeatId;
+    }
+    state.returnPhase = "action";
+    for (const other of state.seats) {
+      const held = countCards(other.hand);
+      if (held > (rush ? 9 : 7)) state.discards[other.id] = { id: random.id(), count: Math.floor(held / 2) };
+    }
+    transition(state, Object.keys(state.discards).length ? "discard" : "robber", now);
+  } else {
+    state.roll.production = produce(state, total);
+    if (tide) {
+      // Ten possible pairs, one for each non-seven sum.
+      const lanes = RESOURCES.flatMap((a, i) => RESOURCES.slice(i + 1).map(b => [a, b] as [Resource, Resource]));
+      tide.cargo = lanes[total < 7 ? total - 2 : total - 3];
+      tide.served = [];
+    }
+    // An ordinary automatic roll doesn't interrupt a build or a trade.
+    if (rush) state.deadlineAt = now + rush.interval * 1000;
+    else transition(state, "action", now);
+  }
+  state.event = { kind: "roll", seatId: seat };
+}
+
+// Called only by the server clock. Clients may vote but cannot send this action.
+export function rollOnDeadline(state: Snapshot, input: RuleInput) {
+  if (!state.rush || state.phase !== "action" || state.deadlineAt === null ||
+      state.pausedRemainingMs !== null || state.deadlineAt > input.now) return null;
+  const next = structuredClone(state);
+  rollDice(next, state.rush.nextRobber, input);
+  next.version++;
+  return next;
 }
 
 function bankRates(state: Snapshot, seat: SeatId): Counts {
@@ -338,6 +441,11 @@ function actionTurnId(state: Snapshot): number {
   return state.rules.partnerOffset === null ? state.turn : state.turn * 2 - (state.turnRole === "primary" ? 1 : 0);
 }
 
+function plentyCount(state: Snapshot): 0 | 1 | 2 {
+  const stock = countCards(state.bank);
+  return stock >= 2 ? 2 : stock === 1 ? 1 : 0;
+}
+
 function cardCanPlay(state: Snapshot, seat: SeatId, card: Player["development"][number]): boolean {
   const opportunity = actionTurnId(state);
   if (card.kind === "victory-point" || (card.actionTurnId ?? card.boughtTurn) === opportunity) return false;
@@ -349,36 +457,47 @@ export function availableActions(state: Snapshot, seat: SeatId): AvailableAction
   const host = seat === 0;
   const enabled = state.pausedRemainingMs === null;
   const own = enabled && state.actor === seat;
-  const action = own && state.phase === "action";
+  const simultaneous = enabled && !!state.rush && state.phase === "action";
+  const knight = simultaneous && !!state.rush?.knight[seat];
+  const free = simultaneous && !!state.rush?.roads[seat];
+  const action = (own || simultaneous) && state.phase === "action" && !free && !knight;
   const hand = state.seats[seat].hand;
   const roll = own && state.phase === "roll";
+  const eligible = action || roll
+    ? state.seats[seat].development.filter(card => cardCanPlay(state, seat, card)) : [];
+  // Only the player choosing a harvest needs its size. Bank contents stay private.
+  const plenty = eligible.some(card => card.kind === "year-of-plenty") ? plentyCount(state) : undefined;
   const roadWork = own && (state.phase === "setup-road" || state.phase === "free-roads");
   const settlementWork = own && state.phase === "setup-settlement";
   return {
     settlements: settlementWork || (action && canPay(hand, COSTS.settlement))
       ? legalSettlements(state, seat, settlementWork) : [],
-    roads: roadWork || (action && canPay(hand, COSTS.road)) ? legalRoads(state, seat) : [],
+    roads: free || roadWork || (action && canPay(hand, COSTS.road)) ? legalRoads(state, seat) : [],
     cities: action && canPay(hand, COSTS.city) ? legalCities(state, seat) : [],
-    robberTiles: own && state.phase === "robber" ? state.map.tiles.filter(({ id }) => id !== state.robberTileId).map(({ id }) => id) : [],
+    robberTiles: knight || (own && state.phase === "robber") ? state.map.tiles.filter(({ id }) => id !== state.robberTileId).map(({ id }) => id) : [],
     victims: own && state.phase === "steal" ? victims(state, seat) : [],
     discard: enabled && state.phase === "discard" ? state.discards[seat] ?? null : null,
     canStart: host && state.phase === "lobby" && state.seats.length === state.seatCount,
     canRoll: roll,
-    canEnd: action,
+    canEnd: action && !state.rush,
+    ...((state.goal ?? WINNING_SCORE) > WINNING_SCORE && { canCelebrate: action && countCards(hand) >= FESTIVAL_PRICE }),
+    ...(state.rush && { canVote: simultaneous }),
+    ...(state.tide && { canShip: enabled && canShip(state, seat) }),
     canBuyDevelopment: action && state.deckCursor < state.deck.length && canPay(hand, COSTS.development),
     canTrade: action && state.turnRole === "primary",
     canBankTrade: action,
-    canSkipRoads: own && state.phase === "free-roads",
+    canSkipRoads: free || (own && state.phase === "free-roads"),
     canPause: host && enabled && state.deadlineAt !== null,
     canResume: host && !enabled,
     bankRates: bankRates(state, seat),
-    playCardIds: action || roll
-      ? state.seats[seat].development.filter((card) => cardCanPlay(state, seat, card)).map(({ id }) => id) : [],
+    ...(plenty !== undefined && { plentyCount: plenty }),
+    ...((action || roll) && state.seats[seat].playedDevelopmentTurn === actionTurnId(state) && { developmentPlayed: true }),
+    playCardIds: eligible.filter(card => card.kind !== "year-of-plenty" || plenty !== 0).map(card => card.id),
   };
 }
 
 function playDevelopment(state: Snapshot, seat: SeatId, action: Extract<Action, { type: "play-development" }>, input: RuleInput): ErrorCode | null {
-  if (state.actor !== seat || (state.phase !== "action" && state.phase !== "roll")) return "card-unavailable";
+  if ((state.actor !== seat && !(state.rush && state.phase === "action")) || (state.phase !== "action" && state.phase !== "roll")) return "card-unavailable";
   const player = state.seats[seat];
   const card = player.development.find(({ id }) => id === action.cardId);
   if (!card || !cardCanPlay(state, seat, card)) return "card-unavailable";
@@ -390,17 +509,25 @@ function playDevelopment(state: Snapshot, seat: SeatId, action: Extract<Action, 
     case "knight":
       player.knights += 1;
       state.awards.largestArmy = awardHolder(state.seats, "knights", 3, state.awards.largestArmy);
+      if (state.rush) {
+        state.rush.knight[seat] = true;
+        break;
+      }
       state.returnPhase = state.phase;
       transition(state, "robber", input.now);
       break;
     case "road-building":
+      if (state.rush) {
+        state.rush.roads[seat] = Math.min(2, roadsLeft(state, seat));
+        break;
+      }
       state.returnPhase = state.phase;
-      state.freeRoadsRemaining = 2;
+      state.freeRoadsRemaining = Math.min(2, roadsLeft(state, seat));
       transition(state, "free-roads", input.now);
       break;
     case "year-of-plenty": {
       const chosen = resources!;
-      const available = Math.min(2, countCards(state.bank));
+      const available = plentyCount(state);
       if (available === 0 || chosen.length !== available) return "bank-unavailable";
       const bundle = emptyCounts();
       for (const item of chosen) bundle[item] += 1;
@@ -424,14 +551,32 @@ function playDevelopment(state: Snapshot, seat: SeatId, action: Extract<Action, 
   return null;
 }
 
+function removeListing(state: Snapshot, listing: MarketOffer) {
+  if (state.rush) state.rush.listings = state.rush.listings.filter(item => item.id !== listing.id);
+  else delete state.marketOffer;
+}
+
+function refreshListings(state: Snapshot) {
+  const offers = state.rush?.listings ?? (state.marketOffer ? [state.marketOffer] : []);
+  for (const offer of offers) {
+    if (!canPay(state.seats[offer.from].hand, offer.give)) {
+      removeListing(state, offer);
+      continue;
+    }
+    for (const { id, hand } of state.seats) {
+      if (offer.responses[id] === "accept" && !canPay(hand, offer.want)) delete offer.responses[id];
+    }
+  }
+}
+
 function proposeTrade(state: Snapshot, seat: SeatId, action: Extract<Action, { type: "offer-trade" }>, random: RuleInput["random"]): ErrorCode | null {
   const { targetSeatId, give, want, replace } = action;
-  if (targetSeatId !== undefined && (targetSeatId === seat || !state.seats[targetSeatId])) return "trade-unavailable";
+  if (targetSeatId !== undefined && (state.rush || targetSeatId === seat || !state.seats[targetSeatId])) return "trade-unavailable";
   if (countCards(give) === 0 || countCards(want) === 0
     || RESOURCES.some((resource) => (give[resource] ?? 0) > 0 && (want[resource] ?? 0) > 0)
     || !canPay(state.seats[seat].hand, give)) return "trade-unavailable";
   const current = targetSeatId === undefined
-    ? state.marketOffer : state.offers.find((offer) => offer.from === seat && offer.to === targetSeatId);
+    ? state.rush?.listings.find(offer => offer.from === seat) ?? state.marketOffer : state.offers.find((offer) => offer.from === seat && offer.to === targetSeatId);
   if (replace && (!current || current.id !== replace.offerId || current.revision !== replace.revision)) return "trade-unavailable";
   if (current && !replace) return "trade-unavailable";
   const terms = {
@@ -442,7 +587,11 @@ function proposeTrade(state: Snapshot, seat: SeatId, action: Extract<Action, { t
   if (targetSeatId === undefined) {
     // Switching to the market replaces any private quotes left by an older browser.
     state.offers = [];
-    state.marketOffer = { ...terms, responses: {} };
+    const listing = { ...terms, responses: {} };
+    if (state.rush) {
+      state.rush.listings = state.rush.listings.filter(offer => offer.from !== seat);
+      state.rush.listings.push(listing);
+    } else state.marketOffer = listing;
   } else {
     if (state.marketOffer) return "trade-unavailable";
     state.offers = [...state.offers.filter(({ id }) => id !== terms.id), { ...terms, to: targetSeatId }];
@@ -463,15 +612,15 @@ function settleTrade(state: Snapshot, offer: TradeOffer | MarketOffer, partnerSe
 }
 
 function matchesOffer(offer: MarketOffer | TradeOffer, key: { offerId: string; revision: number }, state: Snapshot) {
-  return offer.id === key.offerId && offer.revision === key.revision && offer.phaseId === state.phaseId && offer.from === state.actor;
+  return offer.id === key.offerId && offer.revision === key.revision && offer.phaseId === state.phaseId && (!!state.rush || offer.from === state.actor);
 }
 
 function respondTrade(state: Snapshot, seat: SeatId, action: Extract<Action, { type: "respond-trade" }>): ErrorCode | null {
-  const market = state.marketOffer;
+  const market = state.rush?.listings.find(o => o.id === action.offerId) ?? state.marketOffer;
   if (market && matchesOffer(market, action, state)) {
     if (action.response === "cancel") {
       if (seat !== market.from) return "trade-unavailable";
-      delete state.marketOffer;
+      removeListing(state, market);
     } else if (action.response === "pending") {
       if (seat === market.from || !market.responses[seat]) return "trade-unavailable";
       delete market.responses[seat];
@@ -499,7 +648,11 @@ function apply(state: Snapshot, seat: SeatId, action: Action, input: RuleInput):
   const { now, random } = input;
   const player = state.seats[seat];
   const own = state.actor === seat;
-  const active = own && state.phase === "action";
+  const { rush, tide } = state;
+  const simultaneous = !!rush && state.phase === "action";
+  const knight = simultaneous && rush.knight[seat];
+  const paving = simultaneous && !!rush.roads[seat];
+  const active = (own || simultaneous) && state.phase === "action" && !knight && !paving;
   if (state.pausedRemainingMs !== null && action.type !== "resume") return "not-allowed";
   switch (action.type) {
     case "start":
@@ -542,7 +695,7 @@ function apply(state: Snapshot, seat: SeatId, action: Action, input: RuleInput):
     }
     case "place-road": {
       const opening = own && state.phase === "setup-road";
-      const free = own && state.phase === "free-roads";
+      const free = paving || (own && state.phase === "free-roads");
       if (!opening && !free && !active) return "not-allowed";
       if (!legalRoads(state, seat).includes(action.edgeId)) return "invalid-location";
       if (!opening && !free) {
@@ -560,10 +713,17 @@ function apply(state: Snapshot, seat: SeatId, action: Action, input: RuleInput):
           transition(state, "setup-settlement", now);
         } else {
           state.setupStep = null;
-          beginPrimaryTurn(state, 0, now);
+          if (rush) {
+            state.actor = null;
+            state.turn = 1;
+            transition(state, "action", now);
+          } else beginPrimaryTurn(state, 0, now);
         }
       }
-      if (free) {
+      if (paving && rush) {
+        rush.roads[seat] = rush.roads[seat]! - 1;
+        if (!rush.roads[seat] || !legalRoads(state, seat).length) delete rush.roads[seat];
+      } else if (free) {
         state.freeRoadsRemaining -= 1;
         if (state.freeRoadsRemaining === 0 || legalRoads(state, seat).length === 0) resumeAfterEffect(state, now);
       }
@@ -578,23 +738,39 @@ function apply(state: Snapshot, seat: SeatId, action: Action, input: RuleInput):
       state.buildings[action.vertexId] = { seat, kind: "city" };
       state.event = { kind: "city", seatId: seat, pieceId: action.vertexId };
       break;
+    case "celebrate": {
+      if (!active || (state.goal ?? WINNING_SCORE) <= WINNING_SCORE) return "not-allowed";
+      if (countCards(player.hand) < FESTIVAL_PRICE) return "insufficient-resources";
+      const cost = festivalCost(player.hand);
+      // An automatic roll or another player's trade may change the preview in flight.
+      const preview = action.preview;
+      if (preview && RESOURCES.some(item => (preview[item] ?? 0) !== cost[item])) return "festival-changed";
+      pay(state, seat, cost);
+      player.festivals = (player.festivals ?? 0) + 1;
+      state.event = { kind: "celebrate", seatId: seat };
+      break;
+    }
+    case "vote-roll": {
+      if (!rush || !simultaneous) return "not-allowed";
+      if (action.turn !== state.turn) return "stale-phase";
+      rush.votes = rush.votes.filter(id => id !== seat);
+      if (action.ready) rush.votes.push(seat);
+      if (rush.votes.length === state.seatCount) rollDice(state, rush.nextRobber, input);
+      break;
+    }
+    case "tide-trade": {
+      if (!tide || !canShip(state, seat) || action.turn !== state.turn || tide.cargo.includes(action.want)) return "not-allowed";
+      if (state.bank[action.want] < 1) return "bank-unavailable";
+      const [a, b] = tide.cargo;
+      pay(state, seat, { [a]: 1, [b]: 1 });
+      draw(state, seat, { [action.want]: 1 });
+      tide.served.push(seat);
+      state.event = { kind: "tide-trade", seatId: seat };
+      break;
+    }
     case "roll": {
-      if (!own || state.phase !== "roll") return "not-allowed";
-      const dice: [number, number] = [random.int(6) + 1, random.int(6) + 1];
-      state.roll = { id: random.id(), dice, seatId: seat, turn: state.turn };
-      const total = dice[0] + dice[1];
-      if (total === 7) {
-        state.returnPhase = "action";
-        for (const other of state.seats) {
-          const held = countCards(other.hand);
-          if (held > 7) state.discards[other.id] = { id: random.id(), count: Math.floor(held / 2) };
-        }
-        transition(state, Object.keys(state.discards).length ? "discard" : "robber", now);
-      } else {
-        state.roll.production = produce(state, total);
-        transition(state, "action", now);
-      }
-      state.event = { kind: "roll", seatId: seat };
+      if (!own || state.phase !== "roll" || rush) return "not-allowed";
+      rollDice(state, seat, input);
       break;
     }
     case "discard": {
@@ -608,9 +784,16 @@ function apply(state: Snapshot, seat: SeatId, action: Action, input: RuleInput):
       break;
     }
     case "move-robber":
-      if (!own || state.phase !== "robber") return "not-allowed";
+      if (!knight && (!own || state.phase !== "robber")) return "not-allowed";
       if (action.tileId === state.robberTileId || !geometry(state.map).tiles.has(action.tileId)) return "invalid-location";
       state.robberTileId = action.tileId;
+      if (knight && rush) {
+        delete rush.knight[seat];
+        const targets = victims(state, seat);
+        if (targets.length) steal(state, seat, targets[random.int(targets.length)], random);
+        else state.event = { kind: "robber", seatId: seat };
+        break;
+      }
       if (victims(state, seat).length) transition(state, "steal", now);
       else resumeAfterEffect(state, now);
       state.event = { kind: "robber", seatId: seat };
@@ -619,19 +802,8 @@ function apply(state: Snapshot, seat: SeatId, action: Action, input: RuleInput):
       if (!own || state.phase !== "steal") return "not-allowed";
       const target = action.targetSeatId;
       if (!victims(state, seat).includes(target)) return "not-allowed";
-      const hand = state.seats[target].hand;
-      let index = random.int(countCards(hand));
-      for (const resource of RESOURCES) {
-        if (index < hand[resource]) {
-          hand[resource] -= 1;
-          player.hand[resource] += 1;
-          state.lastTheft = { id: random.id(), from: target, to: seat, resource };
-          break;
-        }
-        index -= hand[resource];
-      }
+      steal(state, seat, target, random);
       resumeAfterEffect(state, now);
-      state.event = { kind: "steal", seatId: seat, targetSeatId: target };
       break;
     }
     case "buy-development":
@@ -645,8 +817,13 @@ function apply(state: Snapshot, seat: SeatId, action: Action, input: RuleInput):
       state.event = { kind: "buy-development", seatId: seat };
       break;
     case "play-development":
+      if (knight || paving) return "card-unavailable";
       return playDevelopment(state, seat, action, input);
     case "skip-free-roads":
+      if (paving && rush) {
+        delete rush.roads[seat];
+        break;
+      }
       if (!own || state.phase !== "free-roads") return "not-allowed";
       resumeAfterEffect(state, now);
       break;
@@ -666,16 +843,16 @@ function apply(state: Snapshot, seat: SeatId, action: Action, input: RuleInput):
     case "respond-trade":
       return state.phase === "action" && state.turnRole === "primary" ? respondTrade(state, seat, action) : "trade-unavailable";
     case "confirm-trade": {
-      const offer = state.marketOffer;
+      const offer = rush?.listings.find(o => o.from === seat) ?? state.marketOffer;
       if (!active || state.turnRole !== "primary" || !offer || !matchesOffer(offer, action, state)
         || offer.responses[action.partnerSeatId] !== "accept") return "trade-unavailable";
       const error = settleTrade(state, offer, action.partnerSeatId);
       if (error) return error;
-      delete state.marketOffer;
+      removeListing(state, offer);
       break;
     }
     case "end-turn":
-      if (!active) return "not-allowed";
+      if (!active || rush) return "not-allowed";
       if (state.turnRole === "primary" && state.secondarySeatId !== null) {
         state.turnRole = "partner";
         state.actor = state.secondarySeatId;
@@ -699,7 +876,8 @@ export function applyCommand(
   const next = structuredClone(state);
   const error = apply(next, seatId, command.action, input);
   if (error) return { ok: false, error };
-  checkVictory(next, input.now);
+  if (next.rush || next.tide || command.action.type === "play-development" || command.action.type === "celebrate") refreshListings(next);
+  checkVictory(next, input.now, seatId);
   next.version += 1;
   return { ok: true, state: next };
 }

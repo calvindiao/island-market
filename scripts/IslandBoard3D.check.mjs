@@ -285,6 +285,8 @@ try {
     return window.boardDraws - before;
   });
   assert.equal(draws, 0, "camera motion must not redraw scene geometry on every frame");
+  const afterGesture = await drawsSoFar();
+  await expect.poll(drawsSoFar, { message: "island motion must resume when the camera stops" }).toBeGreaterThan(afterGesture);
   const traveler = page.locator(mark("traveler"));
   const terrains = new Map(map.tiles.map((tile) => [tile.terrain, tile.id]));
   const seen = new Set();

@@ -136,6 +136,7 @@ export default function IslandBoard3D(props: IslandBoard3DProps) {
     let overlaysDirty = true;
     let detailZoom = 1;
     let detailTimer = 0;
+    let detailFrame = 0;
     let animationTimer = 0;
     let visible = true;
     let lastShadow = 0;
@@ -159,6 +160,7 @@ export default function IslandBoard3D(props: IslandBoard3DProps) {
       controller.abort();
       cancelAnimationFrame(frame);
       window.clearTimeout(detailTimer);
+      cancelAnimationFrame(detailFrame);
       window.clearTimeout(animationTimer);
       visibility.disconnect();
       observer?.disconnect();
@@ -247,6 +249,7 @@ export default function IslandBoard3D(props: IslandBoard3DProps) {
       viewport.dataset.zoomed = String((runtime.current?.board.view.magnification ?? 1) > 1);
       draw();
       window.clearTimeout(detailTimer);
+      cancelAnimationFrame(detailFrame);
       detailTimer = 0;
       // A full-map reset ends the gesture. Restore the native resolution in
       // the same frame, even if a previous pinch had queued a detail pass.
@@ -256,13 +259,17 @@ export default function IslandBoard3D(props: IslandBoard3DProps) {
         return;
       }
       detailTimer = window.setTimeout(() => {
-        detailTimer = 0;
-        const current = runtime.current;
-        if (!current) return;
-        const zoom = current.board.view.magnification;
-        detailZoom = zoom >= 2 ? 2 : zoom >= 1.35 ? 1.5 : 1;
-        overlaysDirty = true;
-        draw();
+        // A busy GPU can leave more than 180ms between consecutive pinch
+        // frames. Give pending input a frame to cancel this refinement.
+        detailFrame = requestAnimationFrame(() => {
+          detailTimer = 0;
+          const current = runtime.current;
+          if (!current) return;
+          const zoom = current.board.view.magnification;
+          detailZoom = zoom >= 2 ? 2 : zoom >= 1.35 ? 1.5 : 1;
+          overlaysDirty = true;
+          draw();
+        });
       }, 180);
     }
 

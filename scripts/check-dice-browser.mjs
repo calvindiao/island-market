@@ -41,14 +41,24 @@ try {
   await page.mouse.move(bounds.x + 60, bounds.y + 30);
   await page.mouse.down();
   await heldCanvas.waitFor();
+  const gripped = await heldCanvas.elementHandle();
+  await page.mouse.move(245, 220, { steps: 4 });
   await page.mouse.up();
   assert.equal(await page.evaluate(() => window.submissions), 1);
+  // Delay the result. The gesture must already be in flight, even offline.
+  await page.locator('.table-throw[data-phase-dice="rolling"]').waitFor();
+  await page.waitForTimeout(280);
+  assert.equal(await page.locator(".throw-result").count(), 0);
 
   const images = [];
   for (let left = 1; left <= 6; left++) {
     for (let right = 1; right <= 6; right++) {
       await page.evaluate(([a, b]) => window.showRoll([a, b], false), [left, right]);
       await page.waitForSelector('.island-dice[data-motion="rolling"]');
+      if (left === 1 && right === 1) {
+        assert.ok(await gripped.evaluate(node => node === document.querySelector(".throw-stage canvas")));
+        await gripped.dispose();
+      }
       assert.equal(await page.getByTestId("roll-total").innerText(), "滚动中");
       assert.equal(await page.getByRole("status").innerText(), "正在投骰…");
       await page.waitForSelector('.island-dice[data-motion="rest"]');

@@ -225,7 +225,7 @@ strong { font-weight: 750; }
 .scoreboard { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 7px; margin: 8px 0 13px; }
 .score-seat { display: grid; grid-template-columns: 19px minmax(0, 1fr) auto; align-items: start; column-gap: 6px; border: 1px solid var(--border); border-radius: 7px; background: var(--surface); padding: 8px 11px; min-height: 54px; }
 .score-seat[data-active="true"] { border-color: #257666; background: #e3efe5; box-shadow: inset 0 -2px #327465; }
-.seat-symbol { font-size: 19px; line-height: 23px; }
+.seat-symbol { width: 100%; max-width: 23px; }
 .score-person { min-width: 0; display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 4px; }
 .score-name { max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; line-height: 21px; }
 .self-tag { font-size: 10px; padding: 1px 3px; border: 1px solid var(--border); border-radius: 3px; line-height: 1.12; }
@@ -267,11 +267,6 @@ strong { font-weight: 750; }
 .pickable:hover .edge-selection, .pickable:focus-visible .edge-selection { stroke-width: .16; }
 .pickable:hover .tile-choice-outline, .pickable:focus-visible .tile-choice-outline { fill: #ffebb455; stroke-width: .118; }
 .island-svg text { font-family: system-ui, sans-serif; }
-.candidate-list { margin-top: 4px; padding-inline: 2px; font-size: 13px; }
-.candidate-list summary { padding: 8px 4px; min-height: 42px; font-weight: 700; }
-.candidate-list > div { max-height: 215px; overflow-y: auto; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; padding: 2px; }
-.candidate-list button { min-height: 48px; border: 1px solid var(--border); border-radius: 5px; background: var(--surface); color: var(--ink); text-align: left; font-weight: 700; padding: 6px; }
-.candidate-list small { display: block; color: var(--muted); overflow-wrap: anywhere; font-size: 11px; }
 .board-note { margin-top: 5px; font-size: 13px; color: var(--muted); }
 .three-board { border-radius: 7px; overflow: hidden; }
 .three-board .island-board3d { --island-board-background: #135d87; }
@@ -405,7 +400,7 @@ strong { font-weight: 750; }
 .production-gain { position: absolute; z-index: 1; bottom: 100%; left: 0; white-space: nowrap; color: #175636; background: #daefbd; border-radius: 4px; padding-inline: 3px; font-weight: 800; }
 .island-board3d__mark[data-producing] { outline: 3px solid #ffe47e; }
 @media (prefers-reduced-motion: no-preference) {
-  .arriving-road path { stroke-dasharray: 1; animation: pave-road 380ms ease-out; }
+  .arriving-road > path { stroke-dasharray: 1; animation: pave-road 380ms ease-out; }
   .arriving-building { transform-box: fill-box; transform-origin: center bottom; animation: place-building 400ms ease-out; }
   .production-gain, .producing-tile, .island-board3d__mark[data-producing] { animation: harvest-glow 900ms ease-out; }
 }

@@ -27,14 +27,14 @@ export const RESOURCE_LABEL: Record<Resource, string> = {
 };
 
 export const SEAT_STYLES = [
-  { color: "#b44233", symbol: "●", name: "圆形" },
-  { color: "#235d91", symbol: "■", name: "方形" },
-  { color: "#ad5926", symbol: "▲", name: "三角形" },
-  { color: "#6b4b8c", symbol: "◆", name: "菱形" },
-  { color: "#3a754c", symbol: "✚", name: "十字形" },
-  { color: "#20777b", symbol: "⬢", name: "六边形" },
-  { color: "#8a650d", symbol: "★", name: "星形" },
-  { color: "#a43f68", symbol: "♥", name: "心形" },
+  { color: "#d91c37", symbol: "●", name: "圆形" },
+  { color: "#075adb", symbol: "■", name: "方形" },
+  { color: "#008456", symbol: "▲", name: "三角形" },
+  { color: "#842cce", symbol: "◆", name: "菱形" },
+  { color: "#d76100", symbol: "✚", name: "十字形" },
+  { color: "#007f99", symbol: "⬢", name: "六边形" },
+  { color: "#384157", symbol: "★", name: "星形" },
+  { color: "#c12182", symbol: "♥", name: "心形" },
 ] as const;
 
 export const COSTS = {

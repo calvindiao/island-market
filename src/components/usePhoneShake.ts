@@ -94,7 +94,7 @@ export function usePhoneShake(
         const shouldRoll = inMotion && !document.hidden;
         clear();
         if (shouldRoll) onRoll();
-      }, 620);
+      }, 300);
     }
     function visibility() {
       clear();

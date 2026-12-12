@@ -842,16 +842,9 @@ test.describe("paired tables", () => {
               await expect(tab.page.locator(".island-board3d")).toHaveAttribute("data-status", "ready", { timeout: 25_000 });
               await expect(tab.page.locator(".island-board3d__mark--number")).toHaveCount(map.tiles.filter(({ number }) => number !== null).length);
             }
-            await assertSubmitted(tab, "place-settlement", async () => {
-              if (useModels) return pick3D(tab, "vertex", location.vertexId);
-              if (seatCount === 8 && step === 8) {
-                await tab.page.getByRole("button", { name: "选择路口", exact: true }).click();
-                await tab.page.getByRole("button", { name: /查看全部/ }).tap();
-                await tab.page.locator(`.candidate-list [data-choice-id="${location.vertexId}"]`).tap();
-                return tab.page.getByRole("button", { name: "在此建村" }).tap();
-              }
-              return pick(tab, "vertex", location.vertexId).click();
-            });
+            await assertSubmitted(tab, "place-settlement", () => useModels
+              ? pick3D(tab, "vertex", location.vertexId)
+              : pick(tab, "vertex", location.vertexId).click());
             const road = await assertSubmitted(tab, "place-road", () => useModels
               ? pick3D(tab, "edge", location.roadEdgeId)
               : pick(tab, "edge", location.roadEdgeId).click());

@@ -10,6 +10,7 @@ import type { BoardDisplay, BoardMark, IslandBoardScene, PickTarget, ScreenPoint
 import "./IslandBoard3D.css";
 import { BoardResetButton } from "./BoardResetButton";
 import { addClouds } from "./IslandClouds";
+import { SeatEmblem } from "./SeatEmblem";
 
 export interface IslandBoard3DProps {
   map: {
@@ -53,22 +54,14 @@ function projectOverlays(runtime: Runtime, layer: HTMLDivElement) {
   layer.style.setProperty("--island-overlay-scale", String(1 / view.magnification));
   const items = new Map([...runtime.display.marks, ...runtime.display.targets].map((item) => [item.key, item]));
   layer.style.setProperty("--island-token-size", `${Math.round(THREE.MathUtils.clamp(view.scale * 0.43, 19, 47))}px`);
-  const seatSize = Math.round(THREE.MathUtils.clamp(view.scale * 0.26, 10, 18));
-  layer.style.setProperty("--island-seat-size", `${seatSize}px`);
+  layer.style.setProperty("--island-seat-size", `${Math.round(THREE.MathUtils.clamp(view.scale * .24, 10, 24))}px`);
+  layer.style.setProperty("--island-road-size", `${Math.round(THREE.MathUtils.clamp(view.scale * .135, 4, 14))}px`);
   for (const element of layer.children) {
     if (!(element instanceof HTMLElement)) continue;
     const item = element.dataset.islandPosition && items.get(element.dataset.islandPosition);
     if (!item) continue;
     const { x, y } = fullView.project(item.point);
-    let badgeOffset = "";
-    if (item.kind === "seat") {
-      if (item.piece === "building") badgeOffset = " translateY(-54%)";
-      else {
-        const distance = view.scale * .069 + seatSize * .43;
-        badgeOffset = ` translate(${distance * item.normal.x}px, ${distance * item.normal.y}px)`;
-      }
-    }
-    element.style.transform = `translate(${x}px, ${y}px) translate(-50%, -50%) scale(var(--island-overlay-scale))${badgeOffset}`;
+    element.style.transform = `translate(${x}px, ${y}px) translate(-50%, -50%) scale(var(--island-overlay-scale))`;
     element.style.visibility = x >= 0 && x <= view.width && y >= 0 && y <= view.height ? "visible" : "hidden";
     if (item.kind === "edge") {
       const [a, b] = item.points.map((point) => fullView.project(point));
@@ -99,7 +92,10 @@ function Marker({ mark, producing }: { mark: BoardMark; producing?: string[] }) 
   if (mark.kind === "seat") {
     const seat = SEAT_STYLES[mark.seat];
     const style = { "--island-seat-color": seat.color } as CSSProperties;
-    return <span {...attributes} style={style} data-seat-id={mark.seat} data-piece={mark.piece}>{seat.symbol}</span>;
+    return <span {...attributes} style={style} data-seat-id={mark.seat} data-piece={mark.piece}>
+      <svg viewBox="-12 -12 24 24" aria-hidden="true"><SeatEmblem seat={mark.seat} /></svg>
+      <span className="sr-only">{seat.symbol}</span>
+    </span>;
   }
   return <span {...attributes} />;
 }
@@ -444,7 +440,8 @@ export default function IslandBoard3D(props: IslandBoard3DProps) {
         {display?.marks.map((mark) => <Marker key={mark.key} mark={mark} producing={props.producing} />)}
         {display?.targets.map((target) => {
           const option = options.findIndex(({ key }) => key === target.key) + 1;
-          return <button key={target.key} type="button" aria-label={target.label} data-island-position={target.key}
+          return <button key={target.key} type="button" data-island-position={target.key}
+            aria-label={`${target.label}，坐标 ${target.id.slice(2).replace("/", " 至 ")}`}
             data-pick-kind={target.kind} data-pick-id={target.id} data-numbered={option > 0}
             data-occupied={target.kind === "vertex" && Boolean(buildings[target.id])}
             className={`island-board3d__target island-board3d__target--${target.kind}`}

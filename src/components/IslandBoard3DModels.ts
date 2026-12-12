@@ -52,6 +52,21 @@ function modelMaterials(mesh: THREE.Mesh): THREE.Material[] {
   return Array.isArray(mesh.material) ? mesh.material : [mesh.material];
 }
 
+// On small screens the original coloured rails project to less than a pixel.
+// Paint the paving as well, keeping the contrast of each bevel and plank.
+function prepareRoad(model: THREE.Group) {
+  model.scale.z = 1.3;
+  model.traverse(object => {
+    if (!(object instanceof THREE.Mesh) || object.material.name !== "island_paint") return;
+    const pigment = object.geometry.getAttribute("color");
+    for (let i = 0; i < pigment.count; i++) {
+      const shade = Math.max(pigment.getX(i), pigment.getY(i), pigment.getZ(i));
+      pigment.setXYZ(i, shade, shade, shade);
+    }
+    object.material.name = "player_tint";
+  });
+}
+
 function disposeTextures(textures: Set<THREE.Texture>) {
   const images = new Set<ImageBitmap>();
   for (const texture of textures) {
@@ -99,6 +114,7 @@ export async function loadIslandModels(signal: AbortSignal): Promise<IslandModel
         disposeIslandModels([scene]);
         return;
       }
+      if (name === "road") prepareRoad(scene);
       scene.updateMatrixWorld(true);
       models.set(name, scene);
     }));

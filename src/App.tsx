@@ -4,13 +4,14 @@ import { inviteUrl, roomApi, roomPath, roomRequest, sessionFor } from "./client/
 import { useRoom, useRoomCountdown } from "./client/useRoom";
 import type { ActiveRoom } from "./client/useRoom";
 import { useRememberRoom } from "./client/recentRoom";
+import { HousePiece } from "./components/SeatEmblem";
 import { Home } from "./components/Home";
 import { BackgroundMusic } from "./components/BackgroundMusic";
 import { useTableFeedback } from "./components/useTableFeedback";
 import { QuoteSummary } from "./components/TableMarket";
 import { TableDock, useTableSheet } from "./components/TableDock";
 import { DicePanel } from "./components/DicePanel";
-import { IslandBoard, MapPreview, PositionPicker } from "./components/IslandBoard";
+import { IslandBoard, MapPreview } from "./components/IslandBoard";
 import type { BoardChoices, PickKind } from "./components/IslandBoard";
 import NumberCoveTable from "./components/NumberCoveTable";
 import { PlayerActions } from "./components/PlayerActions";
@@ -201,7 +202,9 @@ function Scoreboard({ view, gains }: { view: View; gains?: number[] }) {
         view.awards.largestArmy === id && { id: "largest_guard", name: "最大骑士" },
       ].filter((award): award is { id: string; name: string } => Boolean(award));
       return <li key={id} className="score-seat" data-active={active} data-seat={id} data-score={seat?.score}>
-        <span className="seat-symbol" style={{ color: view.phase === "lobby" ? style.color : undefined, "--seat-color": style.color } as CSSProperties} role="img" aria-label={style.name}>{style.symbol}</span>
+        <svg className="seat-symbol" viewBox="-32 -32 64 64" role="img" aria-label={style.name}>
+          <HousePiece seat={id} />
+        </svg>
         <div className="score-person">
           <strong className="score-name" title={seat?.name}>{seat?.name.startsWith("电脑·")
             ? <><span className="score-name-prefix">电脑·</span>{seat.name.slice(3)}</>
@@ -409,8 +412,7 @@ function GameTable({ code, map, view, room, session, recoveryKey }: {
       }
     }
   }
-  const optionCount = choices.vertices?.length ?? choices.edges?.length ?? choices.tiles?.length ?? 0;
-  const popup = useTableSheet(privateView, optionCount > 0);
+  const popup = useTableSheet(privateView);
   function pick(kind: PickKind, id: string) {
     if (locked) return;
     const action: Action | null = kind === "tile" && choices.tiles?.includes(id)
@@ -444,11 +446,8 @@ function GameTable({ code, map, view, room, session, recoveryKey }: {
       <div className="table-board-column">
         <section id="table-board" className="map-panel" aria-label="棋盘">
           <div className="section-heading"><h2>{map.name}</h2><span>{map.tiles.length} 格 · {map.ports.length} 港</span></div>
-          {pickHint && <p className="map-instruction" role="status">
-            {pickHint}{view.phase === "setup-settlement" && <span className="preview-tip">，「选择路口」可预览</span>}
-          </p>}
+          {pickHint && <p className="map-instruction" role="status">{pickHint}</p>}
           <IslandBoard map={map} buildings={view.buildings} roads={view.roads} robberTileId={view.robberTileId}
-            onMobileList={() => popup.select("positions")}
             choices={choices} piece={feedback.piece} producing={feedback.production?.tiles}
             productionStart={feedback.productionStart} onPick={pick} />
         </section>
@@ -461,18 +460,10 @@ function GameTable({ code, map, view, room, session, recoveryKey }: {
           {popup.sheet && <button ref={popup.close} type="button" className="sheet-close" aria-label="关闭弹窗"
             onClick={() => popup.select(null)}>×</button>}
           <div className="table-sheet-body" ref={popup.body}>
-            {popup.sheet === "positions" && <section className="private-panel sheet-positions">
-              <div className="section-heading">
-                <h2>{choices.vertices ? (mode === "city" ? "升级城市" : "放置村庄") : choices.edges ? "铺设道路" : "移动盗贼"}</h2>
-                <span>{optionCount} 处可选</span>
-              </div>
-              <PositionPicker map={map} choices={choices} onPick={pick} opening={view.phase === "setup-settlement"}
-                buildings={view.buildings} roads={view.roads} robberTileId={view.robberTileId} />
-            </section>}
             {popup.sheet === "roster" && <section className="private-panel sheet-scores">
               <h2>公开比分</h2><Scoreboard view={view} />
             </section>}
-            <DicePanel roll={view.roll} roller={view.roll ? playersName(view, view.roll.seatId) : undefined}
+            <DicePanel roll={view.roll} roller={view.phase === "roll" ? playersName(view, view.actor) : view.roll ? playersName(view, view.roll.seatId) : undefined}
               shortcut={rollShortcut} onShake={room.sendShake}
               shakingPlayer={room.shakingSeat == null ? undefined : playersName(view, room.shakingSeat)}
               canRoll={Boolean(actions?.canRoll)} disabled={locked}

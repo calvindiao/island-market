@@ -66,7 +66,7 @@ body:has(.table-shell) {
 #table-roster .score-seat {
   position: relative;
   align-items: center;
-  grid-template-columns: 24px minmax(0,1fr) auto;
+  grid-template-columns: 28px minmax(0,1fr) auto;
   column-gap: 9px;
   padding: 5px 16px;
   border: none;
@@ -80,17 +80,7 @@ body:has(.table-shell) {
   background: #ffecb7;
   box-shadow: inset 4px 0 var(--gold);
 }
-.table-shell .seat-symbol {
-  display: grid;
-  place-items: center;
-  width: 24px;
-  height: 28px;
-  padding-bottom: 3px;
-  background: var(--seat-color);
-  color: var(--surface);
-  clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 84%, 0 100%);
-  font: bold 14px/1 system-ui, sans-serif;
-}
+.table-shell .seat-symbol { max-width: none; width: 28px; height: 28px; }
 #table-roster .score-person { align-items: center; gap: 3px 5px; }
 #table-roster .score-name { font-size: 14px; }
 #table-roster .self-tag { color: #08575c; background: #b2e5d9; border: none; padding: 2px 4px; }
@@ -149,7 +139,6 @@ body:has(.table-shell) {
   background: var(--gold);
   vertical-align: 1px;
 }
-.table-shell .preview-tip { display: none; }
 .table-shell :is(.svg-board, .island-svg, .island-board3d) {
   padding: 0;
   border: none;
@@ -164,7 +153,7 @@ body:has(.table-shell) {
   margin: 0;
   background: transparent;
 }
-.table-shell .board-toolbar :is(.board-mode, .map-zoom, .board-list-toggle) {
+.table-shell .board-toolbar :is(.board-mode, .map-zoom) {
   border: 0;
   border-radius: 28px;
   padding: 3px;
@@ -177,10 +166,7 @@ body:has(.table-shell) {
   min-width: 44px;
 }
 .table-shell .board-content .board-toolbar button[aria-pressed=true] { background: var(--foam); color: var(--ink); }
-.table-shell .board-content .board-list-toggle { color: var(--surface); padding-inline: 18px; min-height: 50px; }
-.table-shell .board-list-toggle b { margin-left: 4px; color: var(--foam); }
 .table-shell .board-toolbar button:focus-visible { outline-color: var(--gold); }
-.table-shell .candidate-list summary { color: var(--surface); }
 
 .table-shell .table-controls {
   gap: 0;
@@ -329,7 +315,6 @@ body:has(.table-shell) {
   .table-shell .map-panel > .section-heading { min-height: 42px; padding-left: 5px; }
   .table-shell .map-panel h2 { font-size: 16px; }
   .table-shell .map-instruction { padding: 5px 9px; font-size: 12px; }
-  .table-shell .preview-tip { display: inline; }
   .table-shell .board-toolbar :is(.map-zoom, .board-mode) { padding: 1px; }
   .table-shell:not(.public-table) { padding-bottom: calc(var(--table-dock-height, 112px) + 8px); }
   html:has(.table-dock) { scroll-padding: 8px 0 calc(var(--table-dock-height, 112px) + 8px); }
@@ -352,7 +337,7 @@ body:has(.table-shell) {
     overflow: hidden;
   }
   #table-roster .score-seat {
-    grid-template-columns: 15px minmax(0,1fr) auto;
+    grid-template-columns: 19px minmax(0,1fr) auto;
     gap: 3px;
     padding: 5px 6px 6px;
     min-height: 48px;
@@ -364,7 +349,7 @@ body:has(.table-shell) {
   #table-roster .score-seat:last-child { border-radius: 0; }
   #table-roster .score-seat[data-active=true] { box-shadow: inset 0 -3px var(--gold); }
   #table-roster .score-person { display: contents; }
-  #table-roster .seat-symbol { grid-area: 1/1; width: 15px; height: 18px; font-size: 10px; }
+  #table-roster .seat-symbol { grid-area: 1/1; width: 19px; height: 19px; }
   #table-roster .score-name { grid-area: 1/2; font-size: 13px; line-height: 18px; }
   #table-roster .score-name-prefix { position: absolute; clip-path: inset(50%); }
   #table-roster .seat-score { grid-area: 1/3; min-width: 0; line-height: 18px; }
@@ -437,7 +422,6 @@ body:has(.table-shell) {
   #table-sheet[data-panel="market"] .table-sheet-body > :not(.table-market, .offers, p),
   #table-sheet[data-panel="actions"] .table-sheet-body > :not(.turn-actions, .free-roads),
   #table-sheet[data-panel="obligation"] .table-sheet-body > :not(.urgent-sheet),
-  #table-sheet[data-panel="positions"] .table-sheet-body > :not(.sheet-positions),
   #table-sheet[data-panel="roster"] .table-sheet-body > :not(.sheet-scores) { display: none; }
   #table-sheet[data-panel] .table-sheet-body > :not(.development-cards) { border: none; }
   #table-sheet[data-panel] :is(.dice-heading, .market-header, .sheet-scores > h2, .urgent-sheet > h2,
@@ -548,8 +532,8 @@ body:has(.table-shell) {
   .table-dock button:focus-visible { outline: 2px solid var(--gold); outline-offset: 1px; }
 }
 
-@media (min-width: 360px) and (max-width: 760px) {
-  #table-roster .score-seat:has(.self-tag) { grid-template-columns: 15px minmax(0,1fr) auto auto; }
+@media (min-width: 420px) and (max-width: 760px) {
+  #table-roster .score-seat:has(.self-tag) { grid-template-columns: 19px minmax(0,1fr) auto auto; }
   #table-roster .score-seat:has(.self-tag) .seat-score { grid-area: 1/4; }
   #table-roster .score-seat:has(.self-tag) .self-tag { grid-area: 1/3; align-self: center; margin-right: 3px; }
   #table-roster .score-seat:has(.self-tag) .score-counts { grid-column: 1/-1; }

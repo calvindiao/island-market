@@ -36,7 +36,7 @@ export function useDiceGrip(
       const dx = e.clientX - grip.x, dy = e.clientY - grip.y;
       if (Math.hypot(dx, dy) > 7) arm();
       if (!armed) return;
-      const dt = Math.max(6, e.timeStamp - grip.time);
+      const dt = Math.max(6, Math.min(45, e.timeStamp - grip.time));
       onMove(dx, dy, (e.clientX - grip.lastX) / dt, (e.clientY - grip.lastY) / dt);
       grip.lastX = e.clientX;
       grip.lastY = e.clientY;
@@ -54,7 +54,9 @@ export function useDiceGrip(
       armed = false;
     }
     function end(e: PointerEvent) {
-      if (grip?.id === e.pointerId) finish(e.type === "pointerup");
+      if (grip?.id !== e.pointerId) return;
+      if (e.type === "pointerup" && (e.clientX !== grip.lastX || e.clientY !== grip.lastY)) drag(e);
+      finish(e.type === "pointerup");
     }
     function cancel() { finish(false); }
     function key(e: KeyboardEvent) { if (e.key === "Escape") cancel(); }

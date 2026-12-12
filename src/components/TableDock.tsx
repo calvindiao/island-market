@@ -5,12 +5,12 @@ import type { Action } from "../shared/protocol";
 import type { PlayerView } from "../shared/model";
 
 const sheetNames = {
-  dice: "骰盘", hand: "我的手牌", market: "全桌集市", actions: "回合操作", obligation: "待处理操作", roster: "公开比分", positions: "可选位置",
+  dice: "骰盘", hand: "我的手牌", market: "全桌集市", actions: "回合操作", obligation: "待处理操作", roster: "公开比分",
 };
 type Sheet = keyof typeof sheetNames;
 type SelectSheet = (sheet: Sheet | null) => void;
 
-export function useTableSheet(view: PlayerView | null, canPick: boolean) {
+export function useTableSheet(view: PlayerView | null) {
   const [sheet, select] = useState<Sheet | null>(null);
   const { actions, marketOffer, offers } = view?.you ?? {};
   const required = Boolean(actions?.discard || actions?.victims.length);
@@ -31,10 +31,6 @@ export function useTableSheet(view: PlayerView | null, canPick: boolean) {
   }, [required]);
 
   useLayoutEffect(() => {
-    select(current => current === "positions" ? null : current);
-  }, [view?.phaseId]);
-
-  useLayoutEffect(() => {
     if (view?.phase === "finished") select(null);
     if (view?.phase === "robber" || view?.phase === "free-roads") {
       select(current => current === "hand" ? null : current);
@@ -43,8 +39,8 @@ export function useTableSheet(view: PlayerView | null, canPick: boolean) {
 
   useLayoutEffect(() => {
     if ((sheet === "market" && !market) || (sheet === "actions" && !regular && !actions?.canSkipRoads)
-      || (sheet === "positions" && !canPick) || (sheet === "obligation" && !required)) select(null);
-  }, [sheet, market, regular, required, actions?.canSkipRoads, canPick]);
+      || (sheet === "obligation" && !required)) select(null);
+  }, [sheet, market, regular, required, actions?.canSkipRoads]);
 
   useLayoutEffect(() => {
     if (!sheet) return;
@@ -110,9 +106,6 @@ export function TableDock({ view, sheet, select, locked, send, rollButton }: {
   } else if (actions.canSkipRoads) {
     target = "actions";
     label = "铺路操作";
-  } else if (mine && ["setup-road", "setup-settlement", "robber", "free-roads"].includes(view.phase)) {
-    target = "positions";
-    label = view.phase === "robber" ? "选择地块" : view.phase === "setup-settlement" ? "选择路口" : "选择道路";
   } else if (mine && view.phase === "action") {
     target = "actions";
     label = "回合操作";
@@ -142,8 +135,7 @@ export function TableDock({ view, sheet, select, locked, send, rollButton }: {
         disabled={locked} onClick={() => { if (sheet !== "dice") select(null); }}>
         掷骰子<small aria-hidden="true">长按摇骰</small>
       </button> :
-        <button className="dock-primary" type="button" data-target={target}
-          disabled={target === "positions" && locked} {...control(target)}>{label}</button>}
+        <button className="dock-primary" type="button" {...control(target)}>{label}</button>}
     </nav>
   </div>;
 }

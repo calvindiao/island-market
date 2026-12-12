@@ -118,10 +118,8 @@ try {
   assert(await svg.locator(".nearby-pin").count() >= 2);
   const option = nearby.getByRole("button").first();
   await expectPick(page, () => option.tap(), "vertex", await option.getAttribute("data-choice-id"));
-  await page.getByRole("button", { name: /从列表选位置/ }).tap();
-  const listed = page.getByRole("group", { name: "可选位置", exact: true }).getByRole("button").first();
-  await expectPick(page, () => listed.tap(), "vertex", await listed.getAttribute("data-choice-id"));
-  assert.equal(await listed.count(), 0);
+  await expect(page.locator(".board-toolbar button")).toHaveCount(5);
+  await expectPick(page, () => svgVertex("v:0,2").press("Enter"), "vertex", "v:0,2");
   const touch = await page.context().newCDPSession(page);
   const pivot2D = await center(svg);
   const fingers = spread => [{ id: 1, x: pivot2D.x - spread, y: pivot2D.y }, { id: 2, x: pivot2D.x + spread, y: pivot2D.y }];
@@ -227,6 +225,7 @@ try {
   await expectPick(page, () => alternatives.getByRole("button").first().tap(), "vertex", chosen);
 
   await page.evaluate(() => window.showChoices("edge"));
+  await expect(page.locator(".board-toolbar button")).toHaveCount(5);
   await expectPick(page, () => page.locator(target("edge", "e:0,2/1,1")).tap(), "edge", "e:0,2/1,1");
   await page.evaluate(() => window.showChoices("tile"));
   await expectPick(page, () => page.locator(target("tile", "t:0,0")).tap(), "tile", "t:0,0");
@@ -341,7 +340,7 @@ try {
   assert.equal(await blocked.locator("canvas").count(), 0);
   assert.deepEqual(errors, []);
   console.log("360 and 430 CSS px: 15 original GLBs, harvest marks, ambient motion, reduced motion, touch disambiguation, pinch, pan and reset passed.");
-  console.log("2D: direct and ambiguous touch selection, candidate list, full-map pinch, pan and reset passed; 37 tiles checked at 360 × 740 and 740 × 360.");
+  console.log("2D: direct and ambiguous touch selection, keyboard selection, full-map pinch, pan and reset passed; 37 tiles checked at 360 × 740 and 740 × 360.");
   console.log("WebGL loss and blocked GLB at 430 CSS px returned to the SVG board.");
 } finally {
   await browser?.close();

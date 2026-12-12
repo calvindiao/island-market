@@ -131,19 +131,30 @@
 .island-board3d__mark--seat {
   display: grid;
   place-items: center;
-  width: var(--island-seat-size);
   aspect-ratio: 1;
-  border: 1px solid #fff2cc;
+  color: white;
+}
+
+.island-board3d__mark--seat svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.island-board3d__mark--seat[data-piece="building"] {
+  width: var(--island-seat-size);
+  padding: calc(var(--island-seat-size) * .1);
+  border: max(1px, calc(var(--island-seat-size) * .08)) solid #fffff6;
   border-radius: 50%;
   background: var(--island-seat-color);
-  box-shadow: 0 1px 2px #2113068f;
-  color: #fff6dc;
-  font: 700 calc(var(--island-seat-size) * .76) / 1 system-ui, sans-serif;
+  box-shadow: 0 0 0 1px #152c41, 0 2px 2px #0c162f73;
 }
 
 .island-board3d__mark--seat[data-piece="road"] {
-  width: calc(var(--island-seat-size) * .82);
-  font-size: calc(var(--island-seat-size) * .64);
+  width: var(--island-road-size);
+  stroke: #152c4180;
+  stroke-width: 3;
+  paint-order: stroke;
 }
 
 .island-board3d__target {
@@ -308,10 +319,6 @@
 .board-content .island-board3d__toolbar {
   margin-top: 4px;
   background: transparent;
-}
-.board-content .island-board3d__toolbar .board-list-toggle {
-  background: #fff3db;
-  color: #38281c;
 }
 .board-content .island-board3d__controls.map-zoom {
   gap: 0; padding: 1px;

@@ -2,6 +2,7 @@ import { Component, lazy, Suspense, useCallback, useId, useMemo, useRef, useStat
 import type { ComponentType, KeyboardEvent, PointerEvent, ReactNode } from "react";
 import "./IslandBoard.css";
 import { BoardResetButton } from "./BoardResetButton";
+import { HousePiece, SeatEmblem } from "./SeatEmblem";
 import { HarvestSvg } from "./HarvestSvg";
 import { useBoardCamera } from "./IslandBoardCamera";
 import type { PieceArrival } from "./useTableFeedback";
@@ -101,7 +102,7 @@ export function IslandSilhouette({ map }: { map: IslandMap }) {
   </svg>;
 }
 
-export function IslandBoard(props: BoardProps & { highlightNumber?: number; allow3D?: boolean; onMobileList?: () => void }) {
+export function IslandBoard(props: BoardProps & { highlightNumber?: number; allow3D?: boolean }) {
   const mapKey = `${props.map.id}@${props.map.templateVersion}`;
   const [mode, setMode] = useState<"2D" | "3D">("2D");
   const [failure, setFailure] = useState(false);
@@ -109,36 +110,25 @@ export function IslandBoard(props: BoardProps & { highlightNumber?: number; allo
     setMode("2D");
     setFailure(true);
   }, []);
-  const [listOpen, setListOpen] = useState(false);
-  const listId = useId();
-  const { choices } = props;
-  const count = (choices?.vertices?.length ?? 0) + (choices?.edges?.length ?? 0) + (choices?.tiles?.length ?? 0);
   const hasThree = Boolean(ThreeBoard) && props.allow3D !== false;
   const modeToggle = hasThree && <div className="board-mode" role="group" aria-label="棋盘视图">
     <button type="button" aria-pressed={mode === "2D"} onClick={() => setMode("2D")}>2D</button>
     <button type="button" aria-pressed={mode === "3D"} onClick={() => { setFailure(false); setMode("3D"); }}>3D</button>
   </div>;
-  const tools = <>{modeToggle}{count > 0 && <button className="board-list-toggle" type="button" aria-label={`从列表选位置，${count} 处可选`}
-    aria-controls={listId} aria-expanded={listOpen} onClick={() => {
-      if (props.onMobileList && matchMedia("(max-width: 760px)").matches) props.onMobileList();
-      else setListOpen(!listOpen);
-    }}>位置 <b>{count}</b></button>}</>;
-  const pick = (kind: PickKind, id: string) => { setListOpen(false); props.onPick(kind, id); };
   return <div className="board-content">
     {mode === "3D" && ThreeBoard ? (
       <BoardBoundary onFailure={fallback}>
-        <Suspense fallback={<IslandBoardSvg key={mapKey} {...props} onPick={pick} modeToggle={tools} />}>
-          <div className="three-board"><ThreeBoard {...props} onPick={pick} onFailure={fallback} toolbar={tools} /></div>
+        <Suspense fallback={<IslandBoardSvg key={mapKey} {...props} modeToggle={modeToggle} />}>
+          <div className="three-board"><ThreeBoard {...props} onFailure={fallback} toolbar={modeToggle} /></div>
         </Suspense>
       </BoardBoundary>
-    ) : <IslandBoardSvg key={mapKey} {...props} onPick={pick} modeToggle={tools} />}
+    ) : <IslandBoardSvg key={mapKey} {...props} modeToggle={modeToggle} />}
     {failure && <p className="board-note" role="status">3D 棋盘暂不可用，已回到 2D。</p>}
-    {count > 0 && <div className={props.onMobileList ? "desktop-candidates" : undefined} id={listId} hidden={!listOpen}>{listOpen && <CandidateList {...props} onPick={pick} />}</div>}
   </div>;
 }
 
-function IslandBoardSvg({ map, buildings, roads, robberTileId, choices, onPick, piece, producing, productionStart, highlightNumber, modeToggle, showZoom = true, previewSite }:
-  BoardProps & { highlightNumber?: number; modeToggle?: ReactNode; showZoom?: boolean; previewSite?: string }) {
+function IslandBoardSvg({ map, buildings, roads, robberTileId, choices, onPick, piece, producing, productionStart, highlightNumber, modeToggle, showZoom = true }:
+  BoardProps & { highlightNumber?: number; modeToggle?: ReactNode; showZoom?: boolean }) {
   const board = geometry(map);
   const water = useId();
   const coast = useMemo(() => [...board.edges.values()]
@@ -184,7 +174,6 @@ function IslandBoardSvg({ map, buildings, roads, robberTileId, choices, onPick, 
   const edgeOptions = new Set(choices?.edges);
   const vertexOptions = new Set(choices?.vertices);
   const pointFor = (id: string) => screenPoint(board.vertices.get(id)!.point);
-  const preview = previewSite && board.vertices.get(previewSite);
   const pick = (kind: PickKind, id: string) => {
     if (!camera.gesture.current.moved) onPick(kind, id);
     setNear([]);
@@ -262,7 +251,7 @@ function IslandBoardSvg({ map, buildings, roads, robberTileId, choices, onPick, 
         return <g key={tile.id} data-tile-id={tile.id} data-pickable={pickable || undefined}
           className={pickable ? "pickable tile-choice" : undefined}
           role={pickable ? "button" : undefined} tabIndex={pickable ? 0 : undefined}
-          aria-label={pickable ? `移盗贼到${labelForTile(tile)}` : undefined}
+          aria-label={pickable ? `移盗贼到${labelForTile(tile)}，地块 ${tile.id.slice(2)}` : undefined}
           onClick={pickable ? () => pick("tile", tile.id) : undefined}
           onKeyDown={pickable ? (event) => onActivate(event, () => onPick("tile", tile.id)) : undefined}>
           <title>{labelForTile(tile)}{isRobber ? "，盗贼所在" : ""}</title>
@@ -281,7 +270,6 @@ function IslandBoardSvg({ map, buildings, roads, robberTileId, choices, onPick, 
               <circle key={i} cx={(i - (pips - 1) / 2) * .081} cy=".201" r=".03" />
             ))}
           </g>}
-          {preview && !preview.tiles.includes(tile.id) && <polygon points={polygon} fill="#073753" opacity=".47" />}
           {tileOptions.size > 0 && !pickable && <polygon points={polygon} fill="#123951" opacity=".4" pointerEvents="none" />}
           {isRobber && <g pointerEvents="none"
             transform={number === null ? `translate(${cx + .275} ${cy + .235})` : `translate(${cx + .538} ${cy - .16})`}>
@@ -335,10 +323,10 @@ function IslandBoardSvg({ map, buildings, roads, robberTileId, choices, onPick, 
           {seat !== undefined && <g className={piece?.id === id ? "arriving-road" : undefined} pointerEvents="none">
             <title>{`${SEAT_STYLES[seat].name}席的道路`}</title>
             {piece?.id === id && <circle className="placed-site" cx={mid[0]} cy={mid[1]} r=".31" />}
-            <path d={inset} pathLength="1" stroke="#fff1cb" strokeWidth=".196" strokeLinecap="round" />
-            <path d={inset} pathLength="1" stroke={SEAT_STYLES[seat].color} strokeWidth=".128" strokeLinecap="round" />
-            <text x={mid[0]} y={mid[1] + 0.056} textAnchor="middle" fontSize=".168" stroke="#fff5dd"
-              strokeWidth=".042" paintOrder="stroke" fill={SEAT_STYLES[seat].color}>{SEAT_STYLES[seat].symbol}</text>
+            <path d={inset} pathLength="1" stroke="#152c41" strokeWidth=".243" strokeLinecap="round" />
+            <path d={inset} pathLength="1" stroke="#fffff6" strokeWidth=".215" strokeLinecap="round" />
+            <path d={inset} pathLength="1" stroke={SEAT_STYLES[seat].color} strokeWidth=".165" strokeLinecap="round" />
+            <g color="white" transform={`translate(${mid}) scale(.0056)`}><SeatEmblem seat={seat} /></g>
           </g>}
           {pickable && <>
             {/* A vertical path alone has a zero-width focus box, regardless of its stroke. */}
@@ -354,11 +342,6 @@ function IslandBoardSvg({ map, buildings, roads, robberTileId, choices, onPick, 
         const pickable = vertexOptions.has(id);
         if (!structure && !pickable) return null;
         const [cx, cy] = screenPoint(point);
-        const color = structure ? SEAT_STYLES[structure.seat].color : "#6f5233";
-        const symbol = structure ? SEAT_STYLES[structure.seat].symbol : "";
-        const silhouette = structure?.kind === "city"
-          ? "M-.24 .17V-.07L-.12 -.18 .01 -.07V-.19L.11 -.29 .23 -.18V.17Z"
-          : "M-.174 .169V-.043L0 -.23 .174 -.043V.169Z";
         return <g key={id} data-vertex-id={id} data-seat-id={structure?.seat} data-pickable={pickable || undefined}
           className={pickable ? "pickable vertex-choice" : undefined}
           transform={`translate(${cx} ${cy})`} role={pickable ? "button" : undefined}
@@ -368,25 +351,16 @@ function IslandBoardSvg({ map, buildings, roads, robberTileId, choices, onPick, 
           {structure && <g className={piece?.id === id ? "arriving-building" : undefined}>
             <title>{`${SEAT_STYLES[structure.seat].name}席的${structure.kind === "city" ? "城市" : "村庄"}`}</title>
             {piece?.id === id && <circle className="placed-site" r=".32" />}
-            <path d={silhouette} transform="translate(0 .042)" fill="#332716" opacity=".64"
-              stroke="#332716" strokeWidth=".075" strokeLinejoin="round" />
-            <path d={silhouette} fill={color} stroke="#fff3ce" strokeWidth=".05" strokeLinejoin="round" />
-            <path d={structure.kind === "city" ? "M-.21-.06l.09-.08.1.08v.014h-.19ZM.04-.18l.07-.066.09.085v.014H.04Z"
-              : "M-.14-.048 0-.19.14-.048Z"} fill="#ffe8b7" opacity=".44" />
-            <text x="0" y=".092" textAnchor="middle" fill="#fff5dd" fontSize=".153" pointerEvents="none">{symbol}</text>
+            <g transform="scale(.01)"><HousePiece seat={structure.seat} city={structure.kind === "city"} /></g>
           </g>}
           {pickable && <>
             <circle r=".32" fill="transparent" />
-            {structure && <circle r=".312" fill="none" stroke="#113c55" strokeWidth=".097" pointerEvents="none" />}
-            <circle className="vertex-selection" r={structure ? ".312" : ".112"} fill={structure ? "none" : "#fff296"}
+            {structure && <circle r=".389" fill="none" stroke="#113c55" strokeWidth=".097" pointerEvents="none" />}
+            <circle className="vertex-selection" r={structure ? ".389" : ".093"} fill={structure ? "none" : "#fff296"}
               stroke={structure ? "#fff296" : "#113c55"} strokeWidth={structure ? ".058" : ".038"} pointerEvents="none" />
           </>}
         </g>;
       })}
-      {preview && <g transform={`translate(${screenPoint(preview.point)})`}>
-        <circle r=".36" fill="#bb3826" stroke="white" strokeWidth=".08" />
-        <path d="M-.2-.02L0-.2.2-.02H.15V.17H.04V.04H-.04V.17H-.15V-.02Z" fill="white" />
-      </g>}
       {nearSpots.map((id, index) => {
         const edge = board.edges.get(id);
         const [cx, cy] = edge ? average(pointFor(edge.vertices[0]), pointFor(edge.vertices[1])) : pointFor(id);
@@ -417,85 +391,6 @@ function IslandBoardSvg({ map, buildings, roads, robberTileId, choices, onPick, 
         <button type="button" aria-label="放大棋盘" title="放大" disabled={camera.zoom >= 3} onClick={() => camera.changeZoom(camera.zoom + 0.5)}>+</button>
       </div>}
     </div>}
-  </div>;
-}
-
-// Keep the fast, direct board taps. In the phone list, preview the actual site
-// with the current settlements and roads before committing an opening move.
-export function PositionPicker(props: BoardProps & { opening: boolean }) {
-  const { map, choices, onPick, opening } = props;
-  const [all, setAll] = useState(false);
-  const [selected, setSelected] = useState("");
-  const count = choices?.vertices?.length ?? 0;
-  if (opening && selected && choices?.vertices?.includes(selected)) {
-    return <div className="site-preview">
-      <IslandBoardSvg {...props} choices={undefined} showZoom={false} previewSite={selected} />
-      <strong role="status">{nearbyTerrain(geometry(map), selected)}</strong>
-      <div>
-        <button className="secondary" type="button" autoFocus onClick={() => setSelected("")}>重新选择</button>
-        <button className="primary" type="button" onClick={() => onPick("vertex", selected)}>在此建村</button>
-      </div>
-    </div>;
-  }
-  return <>
-    {opening && <p className="site-caption">{all || count <= 3 ? "按相邻地块的圆点总数排序" : "优先展示相邻地块圆点最多的 3 个路口"}，点选可预览。</p>}
-    <CandidateList map={map} choices={choices} limit={opening && !all ? 3 : undefined}
-      onPick={opening ? (_, id) => setSelected(id) : onPick} />
-    {opening && count > 3 && !all && <button className="text-button more-sites" type="button"
-      onClick={() => setAll(true)}>查看全部 {count} 个路口</button>}
-  </>;
-}
-
-function CandidateList({ map, choices, onPick, limit }: Pick<BoardProps, "map" | "choices" | "onPick"> & { limit?: number }) {
-  const board = geometry(map);
-  const islandId = useId();
-  const vertex = (id: string) => board.vertices.get(id)!;
-  const edgeCenter = (id: string) => {
-    const [a, b] = board.edges.get(id)!.vertices;
-    return average(vertex(a).point, vertex(b).point);
-  };
-  const dots = (id: string) => vertex(id).tiles.reduce((n, tile) => n + probabilityDots(board.tiles.get(tile)!.number), 0);
-  const vertexIds = [...(choices?.vertices ?? [])].sort((a, b) => dots(b) - dots(a)).slice(0, limit);
-  const edgeIds = choices?.edges ?? [];
-  const tileIds = choices?.tiles ?? [];
-  if (vertexIds.length + edgeIds.length + tileIds.length === 0) return null;
-  // Use one shared SVG outline for the entire list, even with 8 seats.
-  const points = [...board.vertices.values()].map(({ point }) => screenPoint(point));
-  const xs = points.map(([x]) => x), ys = points.map(([, y]) => y);
-  const left = Math.min(...xs) - 1, top = Math.min(...ys) - 1;
-  const viewBox = [left, top, Math.max(...xs) - left + 1, Math.max(...ys) - top + 1].join(" ");
-  const pin = (point: GridPoint, tiles: string[]) => {
-    const [x, y] = screenPoint(point);
-    return <svg className="candidate-pin" aria-hidden="true" viewBox={viewBox}>
-      <use href={`#${islandId}`} />
-      {tiles.map(id => {
-        const tile = board.tiles.get(id)!;
-        return <polygon key={id} points={asPolygon(tileCorners(tile).map(screenPoint))}
-          fill={LAND_COLOR[tile.terrain]} stroke="#16384b" strokeWidth=".1" />;
-      })}
-      <circle cx={x} cy={y} r=".69" fill="#b52e1d" stroke="#fff" strokeWidth=".3" />
-    </svg>;
-  };
-  return <div className="candidate-list" role="group" aria-label="可选位置">
-    <svg width="0" height="0" aria-hidden="true"><defs>
-      <g id={islandId} fill="#9ec4cd" stroke="#fff9e9" strokeWidth=".09">
-        {map.tiles.map(tile => <polygon key={tile.id} points={asPolygon(tileCorners(tile).map(screenPoint))} />)}
-      </g>
-    </defs></svg>
-    <div>
-      {vertexIds.map((id) => <button key={id} data-choice-id={id} type="button" onClick={() => onPick("vertex", id)}>
-        {pin(vertex(id).point, vertex(id).tiles)}
-        <span>{nearbyTerrain(board, id)} <small>{dots(id)} 个圆点 · 路口 {id.slice(2)}</small></span>
-      </button>)}
-      {edgeIds.map((id) => <button key={id} data-choice-id={id} type="button" onClick={() => onPick("edge", id)}>
-        {pin(edgeCenter(id), board.edges.get(id)!.tiles)}
-        <span>{nearbyTerrain(board, id)} <small>道路 {id.slice(2).replace("/", " 至 ")}</small></span>
-      </button>)}
-      {tileIds.map((id) => <button key={id} data-choice-id={id} type="button" onClick={() => onPick("tile", id)}>
-        {pin(tileCenter(board.tiles.get(id)!), [id])}
-        <span>{labelForTile(board.tiles.get(id)!)} <small>地块 {id.slice(2)}</small></span>
-      </button>)}
-    </div>
   </div>;
 }
 

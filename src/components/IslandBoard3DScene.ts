@@ -21,13 +21,13 @@ export interface PickTarget extends Position {
   kind: PickKind;
   id: string;
   points: THREE.Vector3[];
+  buildingCenter?: THREE.Vector3;
 }
 
 export type BoardMark = Position & (
   | { kind: "number"; number: number }
   | { kind: "port"; ratio: number; resource: Resource | null }
-  | { kind: "seat"; seat: number; piece: "building" }
-  | { kind: "seat"; seat: number; piece: "road"; normal: ScreenPoint }
+  | { kind: "seat"; seat: number; piece: "building" | "road" }
   | { kind: "traveler" }
 );
 
@@ -59,7 +59,7 @@ const EYE = new THREE.Vector3(0, Math.sin(TILT), Math.cos(TILT));
 const SCREEN_UP = new THREE.Vector3(0, EYE.z, -EYE.y);
 const SEAT_COLORS = SEAT_STYLES.map(({ color }) => new THREE.Color(color));
 const UP = new THREE.Vector3(0, 1, 0);
-const BUILDING_SCALE = 1.27;
+const BUILDING_SCALE = 1.45;
 
 export const probabilityDots = (number: number) => Math.max(0, 6 - Math.abs(number - 7));
 
@@ -268,6 +268,13 @@ export function targetsAt(view: IslandBoardView, targets: PickTarget[], point: S
     const center = view.project(target.point);
     const visible = center.x >= 0 && center.x <= view.width && center.y >= 0 && center.y <= view.height;
     const distance = Math.hypot(center.x - point.x, center.y - point.y);
+    // At high zoom the house can be much wider than the upgrade button.
+    if (target.buildingCenter) {
+      const house = view.project(target.buildingCenter);
+      if (Math.hypot(house.x - point.x, house.y - point.y) <= view.scale * BUILDING_SCALE * .18) {
+        return [{ target, distance: 0 }];
+      }
+    }
     const insideTile = target.kind === "tile" && insidePolygon(point, target.points.map((corner) => view.project(corner)));
     const hit = insideTile || (visible && distance <= (target.kind === "tile" ? 11 : radius));
     return hit ? [{ target, distance }] : [];
@@ -460,6 +467,13 @@ export function createIslandBoardScene(map: IslandBoard3DProps["map"], models: I
   const roads = makeBatch("road", edges.size, true);
   const traveler = makeBatch("traveler", 1, true);
   const seatAnchors = { settlement: anchor("village", "seat_badge"), city: anchor("city", "seat_badge") };
+  // Pin each crest and its upgrade ring to the roof edge, leaving the
+  // entrance and any road behind the building visible at every zoom.
+  function crest(point: THREE.Vector3, kind: keyof typeof seatAnchors) {
+    const badge = point.clone().addScaledVector(seatAnchors[kind], BUILDING_SCALE * (kind === "city" ? .6 : .76));
+    if (kind === "settlement") badge.x -= .1;
+    return badge;
+  }
 
   const worldBounds = new THREE.Box3().setFromPoints(fit);
   const worldCenter = worldBounds.getCenter(new THREE.Vector3());
@@ -501,14 +515,12 @@ export function createIslandBoardScene(map: IslandBoard3DProps["map"], models: I
     for (const [id, { seat, kind }] of Object.entries(buildings)) {
       const junction = vertices.get(id);
       if (!junction || !SEAT_COLORS[seat]) continue;
-      const scale = BUILDING_SCALE;
       const list = kind === "settlement" ? villagePlacements : cityPlacements;
-      list.push({ point: junction.point, color: SEAT_COLORS[seat], scale });
+      list.push({ point: junction.point, color: SEAT_COLORS[seat], scale: BUILDING_SCALE });
       if (id === arrivingId && piece) arrival = { batch: kind === "settlement" ? villages : cities,
         index: list.length - 1, placement: list[list.length - 1], started: piece.started, road: false };
-      const badge = positionAbove(junction.point.clone().addScaledVector(seatAnchors[kind], scale), 0.065);
-      marks.push({ key: `seat:${id}`, point: badge, kind: "seat", seat, piece: "building",
-        label: `第 ${seat + 1} 席的${kind === "settlement" ? "村庄" : "城市"}` });
+      marks.push({ key: `seat:${id}`, point: crest(junction.point, kind), kind: "seat", seat, piece: "building",
+        label: `第 ${seat + 1} 席的${kind === "settlement" ? "村庄" : "城市"}，${SEAT_STYLES[seat].name}` });
     }
     for (const [id, seat] of Object.entries(ownedRoads)) {
       const edge = edges.get(id);
@@ -518,11 +530,8 @@ export function createIslandBoardScene(map: IslandBoard3DProps["map"], models: I
       roadPlacements.push({ point: edge.point, color: SEAT_COLORS[seat], angle });
       if (id === arrivingId && piece) arrival = { batch: roads, index: roadPlacements.length - 1,
         placement: roadPlacements[roadPlacements.length - 1], started: piece.started, road: true };
-      // Keep the owner badge beside the roadway, away from its stone paving.
-      const normal = Math.abs(a.x - b.x) < .001
-        ? { x: 1, y: 0 } : { x: .42 * Math.sign((b.x - a.x) * (b.z - a.z)), y: -.91 };
-      marks.push({ key: `seat:${id}`, point: positionAbove(edge.point, .085), kind: "seat", seat, piece: "road",
-        normal, label: `第 ${seat + 1} 席的道路` });
+      marks.push({ key: `seat:${id}`, point: positionAbove(edge.point, .076), kind: "seat", seat, piece: "road",
+        label: `第 ${seat + 1} 席的道路，${SEAT_STYLES[seat].name}` });
     }
     villages.set(villagePlacements);
     cities.set(cityPlacements);
@@ -542,9 +551,11 @@ export function createIslandBoardScene(map: IslandBoard3DProps["map"], models: I
         if (!vertex) continue;
         const building = buildings[id];
         const point = building && SEAT_COLORS[building.seat]
-          ? positionAbove(vertex.point.clone().addScaledVector(seatAnchors[building.kind], BUILDING_SCALE), 0.065)
+          ? crest(vertex.point, building.kind)
           : positionAbove(vertex.point, 0.035);
-        targets.push({ key: `pick:${id}`, kind: "vertex", id, point, points: [], label: `${describe(vertex.tileIds)}旁的路口` });
+        targets.push({ key: `pick:${id}`, kind: "vertex", id, point, points: [],
+          buildingCenter: building ? positionAbove(vertex.point, .06) : undefined,
+          label: `${describe(vertex.tileIds)}旁的路口` });
       }
       for (const id of new Set(choices.edges)) {
         const edge = edges.get(id);

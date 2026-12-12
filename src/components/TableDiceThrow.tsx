@@ -1,20 +1,32 @@
 import { createPortal } from "react-dom";
-import { useLayoutEffect, useRef, type CSSProperties, type RefObject } from "react";
-import type { DiceFaces } from "./IslandDiceScene";
-import { DICE_ROLL_MS } from "../shared/islandTiming";
+import { useLayoutEffect, useRef, type RefObject } from "react";
+import type { DiceFaces, DiceMotion } from "./DiceMotion";
 import "./TableDiceThrow.css";
 
-// CSS cube for browsers without WebGL and players who chose 2D.
-const faceTurns = [[0, 0], [0, -90], [90, 0], [-90, 0], [0, 90], [0, 180]] as const;
-function Die({ value }: { value: number }) {
-  const [x, y] = faceTurns[value - 1];
+// The CSS fallback uses the same poses, collisions and face layout as WebGL.
+const pips = [[4], [0, 8], [0, 4, 8], [0, 2, 6, 8], [0, 2, 4, 6, 8], [0, 2, 3, 5, 6, 8]];
+
+function Die() {
   return <span className="throw-die">
-    <span className="throw-cube" style={{ "--end-x": x + "deg", "--end-y": y + "deg" } as CSSProperties}>
-      {faceTurns.map((_, index) => <span className="throw-face" key={index}>
-        <img alt="" src={`/assets/island/svg/board/dice_${index + 1}.svg`} />
-      </span>)}
+    <span className="throw-cube">
+      {pips.map((dots, index) => <svg key={index} className="throw-face" viewBox="0 0 12 12">
+        {dots.map(dot => <circle key={dot} cx={3 + 3 * (dot % 3)} cy={3 + 3 * Math.floor(dot / 3)}
+          r={dots.length === 1 ? 1.55 : .98} fill="currentColor" />)}
+      </svg>)}
     </span>
   </span>;
+}
+
+export function drawLightDice(stage: HTMLElement, motion: DiceMotion) {
+  const size = stage.clientHeight / (2 * motion.halfHeight);
+  stage.style.setProperty("--die-size", size + "px");
+  stage.querySelectorAll<HTMLElement>(".throw-cube").forEach((cube, i) => {
+    const { p, q } = motion.dice[i];
+    // CSS looks down +z, while the model uses +y as up.
+    const y = p.z * .93 - (p.y - .18) * .36;
+    const angle = 2 * Math.acos(Math.max(-1, Math.min(1, q.w)));
+    cube.style.transform = `translate(${p.x * size}px,${y * size}px) rotateX(21deg) rotate3d(${-q.x},${-q.z},${-q.y},${angle}rad)`;
+  });
 }
 
 // The compass is stamped into the cloth once. Only the dice redraw during a throw.
@@ -79,11 +91,11 @@ export function TableDiceThrow({ dice, phase, roller, stage, useModel, reduced, 
   if (reduced) {
     return createPortal(<div className="throw-still" aria-hidden="true">{result}</div>, document.body);
   }
-  return createPortal(<div className="table-throw" data-phase-dice={phase} aria-hidden={!onDismiss}
-    style={{ "--throw-time": `${DICE_ROLL_MS}ms` } as CSSProperties}>
+  return createPortal(<div className="table-throw" data-phase-dice={phase} aria-hidden={!onDismiss}>
     <Compass />
-    <div className="throw-stage" ref={stage} />
-    {!useModel && <div className="throw-tray"><Die value={left} /><Die value={right} /></div>}
+    <div className="throw-stage" ref={stage}>
+      {!useModel && <div className="throw-tray"><Die /><Die /></div>}
+    </div>
     {phase === "shaking" ? <>
       <span className="throw-roller">{roller ? roller + " 正在摇骰" : "摇骰中"}</span>
       {onDismiss ? <button className="throw-hint" type="button" onClick={onDismiss}>收起摇骰动画</button>

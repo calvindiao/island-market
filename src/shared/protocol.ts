@@ -60,6 +60,7 @@ export const clientMessageSchema = z.discriminatedUnion("type", [
     pendingIds: z.array(id).max(24), takeControl: z.boolean().optional(),
   }),
   z.strictObject({ type: z.literal("seen"), version }),
+  z.strictObject({ type: z.literal("shake"), gameId: id, phaseId: version, active: z.boolean() }),
   platformCommandSchema,
 ]);
 export type ClientMessage = z.infer<typeof clientMessageSchema>;
@@ -89,8 +90,9 @@ export interface Control {
   generation: number;
 }
 export type ServerMessage =
-  | { type: "sync"; view: PlatformView; control: Control; receipts: Receipt[] }
+  | { type: "sync"; view: PlatformView; control: Control; receipts: Receipt[]; supportsShake?: boolean }
   | { type: "snapshot"; view: PlatformView }
+  | (Extract<ClientMessage, { type: "shake" }> & { seatId: SeatId })
   | { type: "receipt"; receipt: Receipt }
   | { type: "control"; control: Control }
   | { type: "retry" }

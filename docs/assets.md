@@ -7,7 +7,7 @@ The same terrain, pieces, ports, and dice are shared by the 19-, 30-, and 37-til
 | [`art/blender/`](../art/blender/) | Editable Blender models and board and dice demos |
 | [`public/assets/island/glb/`](../public/assets/island/glb/) | Web-ready meshes including the unit-size `harbor_die.glb` |
 | [`public/assets/island/svg/`](../public/assets/island/svg/) | 2D terrain, pieces, cards, and player markers |
-| [`public/assets/island/audio/`](../public/assets/island/audio/) | Ceramic impacts and felt sounds in WAV and Ogg formats |
+| [`public/assets/island/audio/`](../public/assets/island/audio/) | Archived WAV and Ogg samples for older builds |
 | [`public/assets/island/anchors.json`](../public/assets/island/anchors.json) | Terrain attachment points for number tokens and the robber |
 
 See the [terrain preview](../art/terrain-anchors.png), [dice-face preview](../art/dice-faces.png), and [Chinese asset notes](assets.zh-CN.md) for reference images and Blender guidance.
@@ -27,4 +27,6 @@ The six terrains share the same anchor conventions. The board rotates each minia
 
 The two dice share one rounded mesh with recessed enamel pips. The positive and negative Y faces are 1 and 6, X faces are 2 and 5, and Z faces are 3 and 4. The browser animates the throw and aligns the top faces to the room result. The original die and tray with baked animation clips are retained for the Blender demo.
 
-[HarborScore.ts](../src/components/HarborScore.ts) synthesizes the score, surf and buoy bell with Web Audio. The music switch controls them together. Dice impacts have a separate mute setting.
+[HarborScore.ts](../src/components/HarborScore.ts) synthesizes the score, surf and buoy bell with Web Audio. The music switch controls them together. [IslandDiceSound.ts](../src/components/IslandDiceSound.ts) generates each impact from short decaying resonances and filtered noise. Dice impacts have a separate mute setting.
+
+[DiceParticles.ts](../src/components/DiceParticles.ts) draws a bounded pool of glints with a custom shader. [IslandClouds.worker.ts](../src/components/IslandClouds.worker.ts) integrates light through three-dimensional noise in a worker. The board has a fixed camera angle, so the browser can reuse four projections while drifting them across the water. Browsers without worker canvas support skip the clouds.

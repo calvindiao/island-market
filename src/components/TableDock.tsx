@@ -82,8 +82,9 @@ function Icon({ name }: { name: keyof typeof icons }) {
     strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={icons[name]} /></svg>;
 }
 
-export function TableDock({ view, sheet, select, locked, send }: {
+export function TableDock({ view, sheet, select, locked, send, rollButton }: {
   view: PlayerView; sheet: Sheet | null; select: SelectSheet; locked: boolean; send: (action: Action) => void;
+  rollButton: (button: HTMLButtonElement | null) => void;
 }) {
   const panel = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -137,8 +138,10 @@ export function TableDock({ view, sheet, select, locked, send }: {
       <button type="button" {...control("hand")}><Icon name="hand" />手牌</button>
       <button type="button" disabled={!marketOffer && !actions.canTrade && !view.you.offers.length} data-offer={Boolean(marketOffer)}
         {...control("market")}><Icon name="market" />{marketLabel}</button>
-      {actions.canRoll ? <button className="dock-primary" type="submit" form="table-roll"
-        disabled={locked} onClick={() => { if (sheet !== "dice") select(null); }}>掷骰子</button> :
+      {actions.canRoll ? <button ref={rollButton} className="dock-primary" type="submit" form="table-roll" title="按住甩骰，松手掷出"
+        disabled={locked} onClick={() => { if (sheet !== "dice") select(null); }}>
+        掷骰子<small aria-hidden="true">长按摇骰</small>
+      </button> :
         <button className="dock-primary" type="button" data-target={target}
           disabled={target === "positions" && locked} {...control(target)}>{label}</button>}
     </nav>

@@ -23,6 +23,11 @@
   -webkit-tap-highlight-color: transparent;
 }
 .island-dice__pad[data-pressed="true"] { cursor: grabbing; }
+.table-dock .dock-actions [form="table-roll"] {
+  touch-action: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
 .island-dice__pad:disabled { cursor: default; opacity: 1; }
 .island-dice__pad:focus-visible, .island-dice__settings button:focus-visible {
   outline: 3px solid #2d8175;

@@ -273,6 +273,77 @@ test("8 real seats play three guessing rounds through recovery, hibernation, and
   }
 });
 
+test("only the active roller can signal shaking, without persisting or replaying a roll", async () => {
+  const { maps } = JSON.parse(await readFile(new URL("../island-maps.json", import.meta.url), "utf8"));
+  const host = await joined(await post("/api/rooms", { name: "房主", mapId: maps[0].id }));
+  const members = [host];
+  for (const name of ["白帆", "青松", "赤陶"]) {
+    members.push(await joined(await post(path(host.roomCode, "join"), { name, invite: host.invite })));
+  }
+  const peers: Peer[] = [];
+  const attach = (cookie?: string) => {
+    const peer = new Peer(host.roomCode, { gameId: host.gameId, tabId: randomUUID(), pendingIds: [] }, cookie);
+    peers.push(peer);
+    return peer;
+  };
+  const players = members.map(member => attach(member.cookie));
+  const screen = attach();
+  const gestures = (peer: Peer) => peer.frames.filter(frame => frame.type === "shake");
+  try {
+    await Promise.all(peers.map(peer => peer.sync()));
+    const move = async (peer: Peer, input: PlatformAction) => {
+      const result = await peer.command(action(screen.view!, input));
+      assert(result.ok);
+      return screen.at(result.version);
+    };
+    await move(players[0], { type: "start" });
+    for (const { vertexId, roadEdgeId } of maps[0].checks.openingExample) {
+      const view = screen.view!;
+      assert(view.gameKind === "island" && view.actor !== null);
+      await move(players[view.actor], { type: "place-settlement", vertexId });
+      await move(players[view.actor], { type: "place-road", edgeId: roadEdgeId });
+    }
+    const view = screen.view!;
+    assert(view.phase === "roll" && view.actor === 0);
+    const roller = attach(host.cookie);
+    assert((await roller.sync()).supportsShake);
+    const pulse = { type: "shake", gameId: view.gameId, phaseId: view.phaseId, active: true } as const;
+    const store = await storage(host.roomCode);
+    const records = () => store.query("SELECT version, snapshot, (SELECT COUNT(*) FROM receipts) AS receipts, (SELECT COUNT(*) FROM events) AS events FROM room");
+    const before = await records();
+    screen.send(pulse);
+    players[1].send(pulse);
+    players[0].send(pulse); // Superseded controller.
+    roller.send({ ...pulse, gameId: "wrong-game" });
+    roller.send({ ...pulse, phaseId: view.phaseId - 1 });
+    roller.send(pulse);
+    roller.send(pulse);
+    roller.send({ ...pulse, active: false });
+    roller.send({ ...pulse, active: false });
+    for (const peer of [screen, ...players.slice(1)]) {
+      await until(() => gestures(peer).length >= 2 ? true : undefined, "shake and cancel");
+      assert.deepEqual(gestures(peer), [true, false].map(active => ({ ...pulse, active, seatId: 0 })));
+    }
+    assert.deepEqual(gestures(roller), []);
+    assert.deepEqual(gestures(players[0]), []);
+    assert.deepEqual(await records(), before);
+    await move(roller, { type: "pause" });
+    const replacement = attach(host.cookie);
+    const restored = await replacement.sync();
+    assert.equal(restored.view.version, view.version + 1);
+    assert.deepEqual(gestures(replacement), []);
+    replacement.send(pulse);
+    await move(replacement, { type: "resume" });
+    assert.equal(gestures(screen).length, 2);
+    replacement.send(pulse);
+    const rolled = await move(replacement, { type: "roll" });
+    assert.equal(gestures(screen).length, 3);
+    assert(rolled.gameKind === "island" && rolled.roll && rolled.version === view.version + 3);
+  } finally {
+    peers.forEach(peer => peer.close());
+  }
+});
+
 test("concurrent market replies survive reconnect and a retried confirmation settles once", { timeout: 30_000 }, async () => {
   const host = await joined(await post("/api/rooms", { name: "房主", mapId: mapsForSeats(4)[0].id }));
   const members = [host];

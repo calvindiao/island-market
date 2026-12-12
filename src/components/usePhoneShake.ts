@@ -12,14 +12,13 @@ function vector(value: DeviceMotionEventAcceleration | null): Vector | undefined
 
 export function usePhoneShake(
   active: boolean, syncKey: string | number, swing: (x: number, y: number) => void,
-  reset: () => void, roll: () => void,
+  roll: () => void,
 ) {
   const [enabled, setEnabled] = useState(false);
   const [requesting, setRequesting] = useState(false);
   const [shaking, setShaking] = useState(false);
   const [notice, setNotice] = useState("");
   const onSwing = useEffectEvent(swing);
-  const onReset = useEffectEvent(reset);
   const onRoll = useEffectEvent(roll);
 
   async function toggle() {
@@ -61,7 +60,6 @@ export function usePhoneShake(
       if (inMotion) {
         inMotion = false;
         setShaking(false);
-        onReset();
       }
     }
     function listen(event: DeviceMotionEvent) {
@@ -96,7 +94,7 @@ export function usePhoneShake(
         const shouldRoll = inMotion && !document.hidden;
         clear();
         if (shouldRoll) onRoll();
-      }, 450);
+      }, 620);
     }
     function visibility() {
       clear();

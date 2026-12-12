@@ -371,6 +371,7 @@ function GameTable({ code, map, view, room, session, recoveryKey }: {
   code: string; map: IslandMap; view: View; room: ActiveRoom; session: SeatSession | null; recoveryKey?: string;
 }) {
   const [build, setBuild] = useState<{ phaseId: number; mode: BuildMode | null } | null>(null);
+  const [rollShortcut, setRollShortcut] = useState<HTMLButtonElement | null>(null);
   const feedback = useTableFeedback(view, room.syncKey);
   const reduceMotion = useReducedMotion();
   const privateView = view.viewer === "player" ? view : null;
@@ -452,7 +453,8 @@ function GameTable({ code, map, view, room, session, recoveryKey }: {
         </section>
       </div>
       <aside className="table-controls" aria-label={privateView ? "我的操作" : "公共状态"}>
-        {privateView && <TableDock view={privateView} sheet={popup.sheet} select={popup.select} locked={locked} send={room.sendAction} />}
+        {privateView && <TableDock view={privateView} sheet={popup.sheet} select={popup.select} locked={locked}
+          rollButton={setRollShortcut} send={room.sendAction} />}
         {popup.sheet && <div className="table-scrim" aria-hidden="true" onClick={() => popup.select(null)} />}
         <div id="table-sheet" data-panel={popup.sheet} role={popup.sheet ? "dialog" : undefined} aria-label={popup.label ?? undefined}>
           {popup.sheet && <button ref={popup.close} type="button" className="sheet-close" aria-label="关闭弹窗"
@@ -470,6 +472,8 @@ function GameTable({ code, map, view, room, session, recoveryKey }: {
               <h2>公开比分</h2><Scoreboard view={view} />
             </section>}
             <DicePanel roll={view.roll} roller={view.roll ? playersName(view, view.roll.seatId) : undefined}
+              shortcut={rollShortcut} onShake={room.sendShake}
+              shakingPlayer={room.shakingSeat == null ? undefined : playersName(view, room.shakingSeat)}
               canRoll={Boolean(actions?.canRoll)} disabled={locked}
               onLanded={feedback.onLanded} onRoll={() => room.sendAction({ type: "roll" })} syncKey={room.syncKey} reducedMotion={reduceMotion} />
             {privateView && <PlayerActions key={view.phaseId} view={privateView} locked={locked} send={room.sendAction}

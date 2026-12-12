@@ -85,9 +85,10 @@
   font-family: "Arial", "Liberation Sans", sans-serif;
   letter-spacing: -.025em;
 }
-/* An HTML-style 3px outline spans three whole board units inside this SVG.
-   Use the target's own geometry to mark keyboard focus at every zoom level. */
-.island-svg .pickable:focus-visible { outline: none; }
+/* Chrome on macOS also draws its 5px native ring on mouse :focus without
+   :focus-visible. In SVG that spans several tiles. Cover both focus modes
+   even as the server replaces a choice with the placed piece. */
+.board-content .island-svg :focus { outline: none; }
 .island-svg .pickable:focus-visible .edge-selection {
   stroke-dasharray: .16 .12;
   stroke-linecap: butt;

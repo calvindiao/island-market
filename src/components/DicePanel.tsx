@@ -6,6 +6,9 @@ import type { Roll } from "../shared/model";
 interface DiceProps {
   roll: Roll | null;
   roller?: string;
+  shortcut?: HTMLButtonElement | null;
+  shakingPlayer?: string;
+  onShake?: (active: boolean) => void;
   canRoll: boolean;
   onRoll: () => void;
   reducedMotion?: boolean;

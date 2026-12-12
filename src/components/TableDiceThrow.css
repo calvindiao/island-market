@@ -129,3 +129,31 @@
   from { transform: rotateX(-13deg) rotateY(-16deg) rotateX(calc(var(--end-x) + 1020deg)) rotateY(calc(var(--end-y) + var(--side) * 720deg)); }
   to { transform: rotateX(-13deg) rotateY(-16deg) rotateX(var(--end-x)) rotateY(var(--end-y)); }
 }
+.table-throw[data-phase-dice=shaking] { cursor: grabbing; }
+.throw-hint {
+  position: absolute;
+  bottom: max(7%, calc(env(safe-area-inset-bottom) + 16px));
+  font-weight: 650;
+  letter-spacing: .08em;
+  font-size: clamp(18px, 3.3vmin, 28px);
+  color: #ffdc8f;
+}
+.table-throw button.throw-hint {
+  background: #052d3899;
+  padding: 10px 18px;
+  border: 1px solid #ffdc8f88;
+  border-radius: 24px;
+  min-height: 44px;
+  font-size: clamp(14px, 2.5vmin, 20px);
+}
+.table-throw[data-phase-dice=shaking] .throw-die { animation: hand-toss 310ms ease-in-out infinite alternate; }
+.table-throw[data-phase-dice=shaking] .throw-cube { animation: hand-spin 870ms linear infinite; }
+.table-throw[data-phase-dice=shaking] .throw-die + .throw-die { animation-delay: -115ms; }
+@keyframes hand-toss {
+  from { transform: translate(-6vmin, 3vmin) rotate(-9deg); }
+  to { transform: translate(6vmin, -4vmin) rotate(8deg); }
+}
+@keyframes hand-spin {
+  from { transform: rotateX(0) rotateY(0); }
+  to { transform: rotateX(calc(var(--side) * 720deg)) rotateY(360deg); }
+}

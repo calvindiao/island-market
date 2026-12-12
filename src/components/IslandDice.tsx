@@ -1,15 +1,19 @@
 import { DiceHeading } from "./DiceHeading";
-import { useLayoutEffect, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useLayoutEffect, useEffect, useRef, useState, useEffectEvent } from "react";
 import type { DiceFaces, DiceScene } from "./IslandDiceScene";
 import { createDiceSound } from "./IslandDiceSound";
 import { DICE_ROLL_MS, FINAL_TAP_MS, FIRST_LANDING_MS, RESULT_HOLD_MS, SECOND_LANDING_MS } from "./IslandDiceTiming";
 import { TableDiceThrow } from "./TableDiceThrow";
+import { useDiceGrip } from "./useDiceGrip";
 import { usePhoneShake } from "./usePhoneShake";
 import "./IslandDice.css";
 
 export interface IslandDiceProps {
   roll: { id: string; dice: DiceFaces } | null;
   roller?: string;
+  shortcut?: HTMLButtonElement | null;
+  shakingPlayer?: string;
+  onShake?: (active: boolean) => void;
   canRoll: boolean;
   onLanded?: (id: string) => void;
   onRoll: () => void | Promise<unknown>;
@@ -27,13 +31,15 @@ function remember(key: string, enabled: boolean) {
 }
 
 const restFaces: DiceFaces = [1, 1];
-export function IslandDice({ roll, roller, canRoll, onRoll, onLanded, disabled = false, reducedMotion = false, syncKey = 0 }: IslandDiceProps) {
+export function IslandDice({ roll, roller, canRoll, onRoll, onLanded, shortcut, shakingPlayer, onShake, disabled = false, reducedMotion = false, syncKey = 0 }: IslandDiceProps) {
   const [preferFlat, setPreferFlat] = useState(() => remembered("flat"));
   const [muted, setMuted] = useState(() => remembered("muted"));
   const [systemReduced, setSystemReduced] = useState(() => window.matchMedia("(prefers-reduced-motion: reduce)").matches);
   const [failed, setFailed] = useState(false);
   const [ready, setReady] = useState(false);
-  const [pressed, setPressed] = useState(false);
+  const [coasting, setCoasting] = useState(false);
+  const [dismissed, setDismissed] = useState(false);
+  const [background, setBackground] = useState(document.hidden);
   const [waiting, setWaiting] = useState(false);
   const [phase, setPhase] = useState<"rolling" | "landed" | null>(null);
   const playing = phase === "rolling";
@@ -49,34 +55,69 @@ export function IslandDice({ roll, roller, canRoll, onRoll, onLanded, disabled =
   const timers = useRef<number[]>([]);
   const pending = useRef(false);
   const waitTimer = useRef(0);
-  const drag = useRef<{ id: number; x: number; y: number; lastX: number; lastY: number } | null>(null);
+  const strength = useRef(0);
+  const released = useRef(false);
   const lastRattle = useRef(-Infinity);
   const rattleClip = useRef(0);
   const simpleMotion = reducedMotion || systemReduced;
   const useCanvas = !preferFlat && !simpleMotion && !failed;
   const currentId = roll?.id ?? null;
   const faces = roll?.dice ?? restFaces;
-  function rattle() {
+  function rattle(force: number) {
     const now = performance.now();
-    if (muteRef.current || now - lastRattle.current < 100) return;
+    if (muteRef.current || document.hidden || now - lastRattle.current < 66) return;
     lastRattle.current = now;
-    sound.current?.hit(rattleClip.current, .55);
+    sound.current?.hit(rattleClip.current, .36 + force * .42);
     rattleClip.current = 1 - rattleClip.current;
   }
-  function moveDice(dx: number, dy: number, lifted: boolean) {
-    const x = Math.max(-35, Math.min(35, dx));
-    const y = Math.max(-23, Math.min(23, dy));
-    pad.current?.style.setProperty("--dice-x", x + "px");
-    pad.current?.style.setProperty("--dice-y", y + "px");
-    scene.current?.lift(lifted ? 1 : 0, x / 35, y / 23);
+  function swing(dx: number, dy: number, vx: number, vy: number) {
+    const force = Math.min(1, Math.hypot(vx, vy) * .55);
+    strength.current = Math.max(force, strength.current * .9);
+    if (force > .2) rattle(force);
+    if (simpleMotion) return;
+    if (!useCanvas) {
+      pad.current?.style.setProperty("--dice-x", Math.max(-35, Math.min(35, dx)) + "px");
+      pad.current?.style.setProperty("--dice-y", Math.max(-23, Math.min(23, dy)) + "px");
+    }
+    scene.current?.impulse(vx, vy);
   }
-  const phone = usePhoneShake(canRoll && !disabled && !waiting && !pressed, syncKey,
-    (x, y) => {
-      if (!simpleMotion) moveDice(x * 1.8, -y * 1.3, true);
-      rattle();
-    },
-    () => { if (!drag.current) moveDice(0, 0, false); },
-    submit);
+  const active = canRoll && !disabled && !waiting && !phase && !background;
+  const { pressed, shaking } = useDiceGrip(pad, shortcut, active, syncKey, swing,
+    (commit, armed) => {
+      pad.current?.style.removeProperty("--dice-x");
+      pad.current?.style.removeProperty("--dice-y");
+      if (commit) submit(armed);
+    });
+  const phone = usePhoneShake(active && !pressed, syncKey,
+    (x, y) => swing(x * 1.8, -y * 1.3, x * .14, -y * .14),
+    () => submit(true));
+  const winding = shaking || phone.shaking;
+  useEffect(() => { if (!shakingPlayer) setDismissed(false); }, [shakingPlayer]);
+  const liveShake = !background && !phase && (winding || coasting || (!!shakingPlayer && !dismissed));
+  const displayPhase = phase ?? (liveShake && !simpleMotion ? "shaking" : null);
+  const broadcast = useEffectEvent((active: boolean) => onShake?.(active));
+  useEffect(() => {
+    if (!winding) return;
+    released.current = false;
+    broadcast(true);
+    const pulse = window.setInterval(() => broadcast(true), 1000);
+    return () => {
+      window.clearInterval(pulse);
+      if (!released.current) broadcast(false);
+    };
+  }, [winding]);
+  useEffect(() => {
+    if (!liveShake) return;
+    let timer = 0;
+    function shakeSound() {
+      const force = strength.current;
+      rattle(.28 + .14 * Math.random() + .58 * force);
+      strength.current *= .7;
+      timer = window.setTimeout(shakeSound, 99 + Math.random() * 54 - 32 * force);
+    }
+    shakeSound();
+    return () => { window.clearTimeout(timer); strength.current = 0; };
+  }, [liveShake]);
 
   function stopEffects() {
     timers.current.forEach(window.clearTimeout);
@@ -87,6 +128,7 @@ export function IslandDice({ roll, roller, canRoll, onRoll, onLanded, disabled =
     window.clearTimeout(waitTimer.current);
     pending.current = false;
     setWaiting(false);
+    setCoasting(false);
   }
   useEffect(() => {
     const query = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -98,11 +140,10 @@ export function IslandDice({ roll, roller, canRoll, onRoll, onLanded, disabled =
     window.addEventListener("pointerdown", unlock, { passive: true });
     window.addEventListener("keydown", unlock);
     function visibility() {
+      setBackground(document.hidden);
       if (!document.hidden) return;
       stopEffects();
-      drag.current = null;
-      setPressed(false);
-      moveDice(0, 0, false);
+      clearWait();
       scene.current?.settle(currentFaces.current);
     }
     document.addEventListener("visibilitychange", visibility);
@@ -188,25 +229,15 @@ export function IslandDice({ roll, roller, canRoll, onRoll, onLanded, disabled =
     const dice = scene.current;
     if (!dice || !ready) return;
     dice.present(stage.current);
-    if (phase === "rolling") dice.play(currentFaces.current, started.current);
+    if (displayPhase === "shaking") dice.shake();
+    else if (displayPhase === "rolling") dice.play(currentFaces.current, started.current);
     else dice.settle(currentFaces.current);
-  }, [phase, ready, currentId, syncKey]);
+  }, [displayPhase, ready, currentId, syncKey]);
 
-  useEffect(() => {
-    if (!canRoll || disabled) {
-      clearWait();
-      const activeDrag = drag.current;
-      if (activeDrag) {
-        drag.current = null;
-        if (pad.current?.hasPointerCapture(activeDrag.id)) pad.current.releasePointerCapture(activeDrag.id);
-        moveDice(0, 0, false);
-      }
-      setPressed(false);
-    }
-  }, [canRoll, disabled]);
-
-  function submit() {
-    if (!canRoll || disabled || pending.current || document.hidden) return;
+  function submit(armed = false) {
+    if (!active || pending.current || document.hidden) return;
+    released.current = true;
+    setCoasting(armed);
     if (!muteRef.current) sound.current?.unlock();
     pending.current = true;
     setWaiting(true);
@@ -217,37 +248,13 @@ export function IslandDice({ roll, roller, canRoll, onRoll, onLanded, disabled =
       if (reply) void Promise.resolve(reply).catch(clearWait);
     } catch { clearWait(); }
   }
-  function down(event: ReactPointerEvent<HTMLButtonElement>) {
-    if (event.button !== 0 || !event.isPrimary || drag.current || pending.current) return;
-    drag.current = { id: event.pointerId, x: event.clientX, y: event.clientY, lastX: event.clientX, lastY: event.clientY };
-    event.currentTarget.setPointerCapture(event.pointerId);
-    setPressed(true);
-    if (!simpleMotion) moveDice(0, 0, true);
-  }
-  function move(event: ReactPointerEvent<HTMLButtonElement>) {
-    const start = drag.current;
-    if (!start || start.id !== event.pointerId) return;
-    if (!simpleMotion) moveDice(event.clientX - start.x, event.clientY - start.y, true);
-    if (Math.hypot(event.clientX - start.lastX, event.clientY - start.lastY) >= 8) {
-      rattle();
-      start.lastX = event.clientX;
-      start.lastY = event.clientY;
-    }
-  }
-  function release(event: ReactPointerEvent<HTMLButtonElement>, commit: boolean) {
-    if (drag.current?.id !== event.pointerId) return;
-    drag.current = null;
-    if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
-    setPressed(false);
-    moveDice(0, 0, false);
-    if (commit) submit();
-  }
   function toggleSound() {
     const value = !muted;
     muteRef.current = value;
     remember("muted", value);
     setMuted(value);
-    if (!value) sound.current?.unlock();
+    if (value) sound.current?.mute();
+    else sound.current?.unlock();
   }
   function toggleView() {
     const value = !preferFlat && !failed;
@@ -256,19 +263,17 @@ export function IslandDice({ roll, roller, canRoll, onRoll, onLanded, disabled =
     setPreferFlat(value);
   }
   let caption = roll ? `${faces[0]} + ${faces[1]} = ${faces[0] + faces[1]}` : "尚未投骰";
-  if (canRoll && !disabled) caption = phone.enabled ? "摇动手机，停稳投骰" : "轻点骰盘，或滑动后松手";
+  if (canRoll && !disabled) caption = phone.enabled ? "摇动手机，停稳投骰" : "按住甩骰，松手掷出";
   if (phone.shaking) caption = "停稳后投骰";
   if (pressed) caption = "松手投骰";
+  if (shakingPlayer) caption = shakingPlayer + " 正在摇骰";
   if (waiting || playing) caption = "正在投骰…";
   const showCanvas = ready && useCanvas;
   return <form id="table-roll" onSubmit={event => { event.preventDefault(); submit(); }} className="island-dice" aria-label="骰盘" data-view={showCanvas ? "3d" : "2d"}
-      data-motion={playing ? "rolling" : "rest"} data-roll-id={currentId ?? ""}>
+      data-motion={playing ? "rolling" : liveShake ? "shaking" : "rest"} data-roll-id={currentId ?? ""}>
     <DiceHeading rolling={playing} total={roll && !playing ? faces[0] + faces[1] : undefined} />
     <button ref={pad} type="button" className="island-dice__pad" aria-label="投骰"
         disabled={!canRoll || disabled || waiting} data-pressed={(pressed || phone.shaking) && !simpleMotion}
-        onContextMenu={e => e.preventDefault()}
-        onPointerDown={down} onPointerMove={move} onPointerUp={e => release(e, true)}
-        onPointerCancel={e => release(e, false)} onLostPointerCapture={e => release(e, false)}
         onClick={e => { if (e.detail === 0) submit(); }}>
       {useCanvas && <span ref={inline} className="island-dice__inlay" aria-hidden="true" />}
       {!showCanvas && <span className="island-dice__flat" key={currentId} aria-hidden="true">
@@ -287,8 +292,10 @@ export function IslandDice({ roll, roller, canRoll, onRoll, onLanded, disabled =
         onClick={() => { if (!muted) sound.current?.unlock(); void phone.toggle(); }}>摇手机投骰</button>
       {phone.notice && <small role="status">{phone.notice}</small>}
     </div>}
-    {phase && roll && <TableDiceThrow key={roll.id} roller={roller} dice={faces} phase={phase}
-      stage={stage} useModel={showCanvas} reduced={simpleMotion} />}
+    {displayPhase && <TableDiceThrow roller={displayPhase === "shaking" ? shakingPlayer : roller}
+      dice={faces} phase={displayPhase} stage={stage} useModel={showCanvas} reduced={simpleMotion}
+      onDismiss={shakingPlayer ? () => setDismissed(true) : undefined}
+      hint={coasting ? "正在投骰…" : phone.shaking ? "停稳后掷出" : "松手掷出"} />}
   </form>;
 }
 

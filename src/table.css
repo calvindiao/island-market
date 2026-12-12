@@ -543,6 +543,7 @@ body:has(.table-shell) {
     font-weight: 800;
     background: var(--gold);
   }
+  .table-dock .dock-primary small { font-size: 11px; font-weight: 600; line-height: 1.1; }
   .dock-actions button:active:not(:disabled) { transform: translateY(2px); }
   .table-dock button:focus-visible { outline: 2px solid var(--gold); outline-offset: 1px; }
 }

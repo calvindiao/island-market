@@ -550,7 +550,9 @@ export function createIslandBoardScene(map: IslandBoard3DProps["map"], models: I
     scene.clear();
   }
 
-  return { scene, view: new IslandBoardView(fit), fullView: new IslandBoardView(fit), setState, animatePiece, dispose };
+  const coastline = coast.flatMap(edge => [edge.point, vertices.get(edge.ends[0])!.point, vertices.get(edge.ends[1])!.point]);
+  const ports = staticMarks.filter(mark => mark.kind === "port").map(mark => mark.point);
+  return { scene, view: new IslandBoardView(fit), fullView: new IslandBoardView(fit), coastline, ports, setState, animatePiece, dispose };
 }
 
 export type IslandBoardScene = ReturnType<typeof createIslandBoardScene>;

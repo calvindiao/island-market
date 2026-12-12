@@ -76,6 +76,20 @@ try {
   // A generic CSS focus outline grows to several tiles in SVG coordinates.
   await page.evaluate(() => window.showChoices("edge"));
   const roads = svg.locator(".edge-choice");
+  // macOS Chrome draws an automatic outline on pointer focus. Model that
+  // UA default with zero specificity on Linux, where the ring is absent.
+  const nativeRing = await page.addStyleTag({
+    content: ":where(.island-svg g:focus:not(:focus-visible)) { outline: 5px auto #005fcc; }",
+  });
+  const vertical = svg.locator('[data-edge-id="e:4,-4/4,-2"]');
+  const mid = await center(vertical);
+  await page.mouse.move(mid.x, mid.y);
+  await page.mouse.down();
+  await expect(vertical).toBeFocused();
+  assert.equal(await vertical.evaluate(node => node.matches(":focus-visible")), false);
+  await expect(vertical).toHaveCSS("outline-style", "none");
+  await page.mouse.up();
+  await nativeRing.evaluate(node => node.remove());
   await roads.first().focus();
   await page.keyboard.press("Tab");
   const focusedRoad = roads.nth(1);

@@ -46,6 +46,19 @@
   height: 100%;
 }
 
+.island-board3d__cloud {
+  position: absolute;
+  pointer-events: none;
+  opacity: .88;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .island-board3d__cloud { animation: cloud-drift ease-in-out infinite alternate; }
+  @keyframes cloud-drift {
+    from { transform: translate3d(-10%, 5%, 0); }
+    to { transform: translate3d(10%, -5%, 0); }
+  }
+}
+
 .island-board3d__marks {
   --island-token-size: 19px;
   --island-seat-size: 11px;

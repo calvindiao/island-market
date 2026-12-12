@@ -9,6 +9,7 @@ import { createIslandBoardScene, probabilityDots, targetsAt } from "./IslandBoar
 import type { BoardDisplay, BoardMark, IslandBoardScene, PickTarget, ScreenPoint } from "./IslandBoard3DScene";
 import "./IslandBoard3D.css";
 import { BoardResetButton } from "./BoardResetButton";
+import { addClouds } from "./IslandClouds";
 
 export interface IslandBoard3DProps {
   map: {
@@ -134,6 +135,7 @@ export default function IslandBoard3D(props: IslandBoard3DProps) {
     let overlaysDirty = true;
     let detailZoom = 1;
     let detailTimer = 0;
+    let resizeClouds: (() => void) | undefined;
     setStatus("loading");
     setDisplay(null);
     setAlternatives(null);
@@ -180,6 +182,7 @@ export default function IslandBoard3D(props: IslandBoard3DProps) {
           if (resized) {
             view.resize(width, height);
             fullView.resize(width, height);
+            resizeClouds?.();
             detailZoom = view.magnification;
             overlaysDirty = true;
           }
@@ -267,6 +270,7 @@ export default function IslandBoard3D(props: IslandBoard3DProps) {
     void Promise.all([loadingModels, loadIslandAnchors(signal)]).then(([loaded, anchors]) => {
       if (stopped) return;
       board = createIslandBoardScene(latest.current.map, loaded, anchors);
+      resizeClouds = addClouds(host, board, signal);
       const current: Runtime = {
         board, draw, cameraChanged, display: { marks: [], targets: [] },
         refreshOverlays() { overlaysDirty = true; draw(); },

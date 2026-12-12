@@ -64,25 +64,31 @@ function Compass() {
 
 interface ThrowProps {
   dice: DiceFaces;
-  phase: "rolling" | "landed";
+  phase: "shaking" | "rolling" | "landed";
+  hint: string;
+  onDismiss?: () => void;
   roller?: string;
   stage: RefObject<HTMLDivElement | null>;
   useModel: boolean;
   reduced: boolean;
 }
 
-export function TableDiceThrow({ dice, phase, roller, stage, useModel, reduced }: ThrowProps) {
+export function TableDiceThrow({ dice, phase, roller, stage, useModel, reduced, hint, onDismiss }: ThrowProps) {
   const [left, right] = dice;
   const result = <span className="throw-result">{left} + {right} = <b>{left + right}</b></span>;
   if (reduced) {
     return createPortal(<div className="throw-still" aria-hidden="true">{result}</div>, document.body);
   }
-  return createPortal(<div className="table-throw" data-phase-dice={phase} aria-hidden="true"
+  return createPortal(<div className="table-throw" data-phase-dice={phase} aria-hidden={!onDismiss}
     style={{ "--throw-time": `${DICE_ROLL_MS}ms` } as CSSProperties}>
     <Compass />
     <div className="throw-stage" ref={stage} />
     {!useModel && <div className="throw-tray"><Die value={left} /><Die value={right} /></div>}
-    {roller && <span className="throw-roller">{roller} 投骰</span>}
+    {phase === "shaking" ? <>
+      <span className="throw-roller">{roller ? roller + " 正在摇骰" : "摇骰中"}</span>
+      {onDismiss ? <button className="throw-hint" type="button" onClick={onDismiss}>收起摇骰动画</button>
+        : <span className="throw-hint">{hint}</span>}
+    </> : roller && <span className="throw-roller">{roller} 投骰</span>}
     {phase === "landed" && result}
   </div>, document.body);
 }

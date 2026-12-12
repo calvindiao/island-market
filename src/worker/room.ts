@@ -29,6 +29,7 @@ type SocketAttachment = {
   control: Control;
   sentVersion: number | null;
   seenVersion: number | null;
+  shake?: { phaseId: number; sentAt: number; active: boolean };
 };
 
 const FINISHED_ROOM_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
@@ -281,6 +282,8 @@ export class IslandRoom extends DurableObject<Env> {
         this.send(socket, { type: "error", message: "请先同步对局。" });
       } else if (message.type === "seen") {
         this.acknowledge(socket, attachment, message.version);
+      } else if (message.type === "shake") {
+        this.shake(socket, attachment, message);
       } else {
         await this.command(socket, attachment, message);
       }
@@ -364,6 +367,7 @@ export class IslandRoom extends DurableObject<Env> {
       view: game.project(identity?.seatId ?? null, Date.now()),
       control,
       receipts,
+      supportsShake: game.snapshot.gameKind === "island",
     });
     if (identity && control.write) this.demoteOtherTabs(socket, identity.seatId, control.generation);
   }
@@ -386,6 +390,32 @@ export class IslandRoom extends DurableObject<Env> {
     // A hibernated connection can acknowledge a version sent by the previous instance.
     this.latestGame ??= this.readRoom()?.game ?? null;
     if (this.latestGame && this.latestGame.snapshot.version > version) this.publish(socket, attachment, this.latestGame);
+  }
+
+  // Presence only. Keep the throttle on the connection, outside game history and receipts.
+  private shake(socket: WebSocket, attachment: SocketAttachment, message: Extract<ClientMessage, { type: "shake" }>) {
+    const { identity, control, shake } = attachment;
+    if (!identity || !control.write) return;
+    const now = Date.now();
+    const previous = shake?.phaseId === message.phaseId ? shake : undefined;
+    if (message.active ? previous && now - previous.sentAt < 500 : !previous?.active) return;
+
+    this.latestGame ??= this.readRoom()?.game ?? null;
+    const view = this.latestGame?.project(null, now);
+    if (view?.gameKind !== "island" || view.gameId !== message.gameId || view.phaseId !== message.phaseId ||
+        view.phase !== "roll" || view.pausedRemainingMs !== null || view.actor !== identity.seatId) return;
+    const member = this.readMember(identity.sessionHash);
+    if (member?.seat_id !== identity.seatId || member.generation !== control.generation ||
+        member.controller_tab !== attachment.tabId) return;
+
+    attachment.shake = { phaseId: view.phaseId, sentAt: message.active ? now : previous!.sentAt, active: message.active };
+    socket.serializeAttachment(attachment);
+    for (const peer of this.ctx.getWebSockets()) {
+      const target = peer.deserializeAttachment() as SocketAttachment | null;
+      if (target?.sentVersion === view.version && target.identity?.seatId !== identity.seatId) {
+        this.send(peer, { ...message, seatId: identity.seatId });
+      }
+    }
   }
 
   private receipt(gameId: string, seatId: SeatId, id: string) {

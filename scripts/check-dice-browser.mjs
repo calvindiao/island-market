@@ -26,6 +26,21 @@ try {
   await page.mouse.down();
   await page.mouse.move(bounds.x + 105, bounds.y + 17, { steps: 4 });
   assert.equal(await button.getAttribute("data-pressed"), "true");
+  const heldCanvas = page.locator('.table-throw[data-phase-dice="shaking"] .throw-stage canvas');
+  await heldCanvas.waitFor();
+  const beforeShake = await heldCanvas.screenshot();
+  await page.waitForTimeout(2600);
+  await page.mouse.move(285, 510, { steps: 3 });
+  assert.equal(await page.evaluate(() => window.submissions), 0, "a long shake must not roll");
+  assert.notDeepEqual(await heldCanvas.screenshot(), beforeShake, "dice keep tumbling until release");
+  assert.equal(await page.locator(".throw-result").count(), 0);
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await page.locator(".table-throw").waitFor({ state: "detached" });
+  assert.equal(await page.evaluate(() => window.submissions), 0, "cancel does not submit");
+  await page.mouse.move(bounds.x + 60, bounds.y + 30);
+  await page.mouse.down();
+  await heldCanvas.waitFor();
   await page.mouse.up();
   assert.equal(await page.evaluate(() => window.submissions), 1);
 

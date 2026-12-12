@@ -71,6 +71,11 @@ test("a 3D seat builds on Twin Ridges and drag-rolls the same dice seen on three
     await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
     await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: x + 34, y: y - 18 }] });
     await expect(pad).toHaveAttribute("data-pressed", "true");
+    await expect(host.locator('.table-throw[data-phase-dice="shaking"] .throw-stage canvas')).toBeVisible();
+    // A reduced-motion seat receives the gesture without an animated overlay.
+    await expect(pages[1].locator(".island-dice")).toHaveAttribute("data-motion", "shaking");
+    await expect(pages[1].locator(".table-throw")).toHaveCount(0);
+    await expect(host.locator(".island-dice")).toHaveAttribute("data-roll-id", "");
     // Observe the first rendered frame on the page, before the drag is released.
     // A software-rendered WebGL frame can outlast a round trip to the test runner.
     const throwFrame = host.waitForFunction(() => {

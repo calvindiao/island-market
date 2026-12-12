@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { createStore, del, getMany, keys, set } from "idb-keyval";
+import type { SeatId } from "../shared/model";
 import type {
   ClientMessage, Control, PlatformAction, PlatformCommand, PlatformView, Receipt, SeatSession, ServerMessage,
 } from "../shared/protocol";
@@ -13,6 +14,7 @@ interface RoomState {
   view: PlatformView | null;
   clockOffset: number;
   syncKey: number;
+  shakingSeat: SeatId | null;
   pending: boolean;
   message: string;
   credentialLost: boolean;
@@ -28,6 +30,7 @@ const INITIAL: RoomState = {
   view: null,
   clockOffset: 0,
   syncKey: 0,
+  shakingSeat: null,
   pending: false,
   message: "",
   credentialLost: false,
@@ -61,6 +64,8 @@ class RoomLink {
   private heartbeat: number | undefined;
   private attempting = 0;
   private synced = false;
+  private supportsShake = false;
+  private shakeTimeout: number | undefined;
   private pending = new Map<string, StoredAction>();
   private persisting = false;
   private awaitingVersion = 0;
@@ -125,6 +130,7 @@ class RoomLink {
     const socket = this.socket;
     this.socket = null;
     this.synced = false;
+    this.clearShake();
     window.clearTimeout(this.handshake);
     window.clearTimeout(this.pongDeadline);
     this.pongDeadline = undefined;
@@ -139,7 +145,7 @@ class RoomLink {
   private online = () => this.reconnect();
 
   private foreground = () => {
-    if (this.stopped || document.visibilityState !== "visible") return;
+    if (this.stopped || document.visibilityState !== "visible") return this.clearShake();
     if (!navigator.onLine) return;
     if (!this.socket) {
       this.reconnect();
@@ -280,6 +286,19 @@ class RoomLink {
     if (this.socket?.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify(message));
   }
 
+  // Never persist or replay a gesture. Only the eventual roll is a game command.
+  sendShake(active: boolean) {
+    const { view, control } = this.state;
+    if (!this.synced || !this.supportsShake || !control.write || (active && document.hidden) ||
+        view?.gameKind !== "island" || view.viewer !== "player" || !view.you.actions.canRoll) return;
+    this.send({ type: "shake", gameId: view.gameId, phaseId: view.phaseId, active });
+  }
+
+  private clearShake = () => {
+    window.clearTimeout(this.shakeTimeout);
+    if (this.state.shakingSeat !== null) this.update({ shakingSeat: null });
+  };
+
   private intake(view: PlatformView) {
     const prior = this.state.view;
     const gameId = this.session?.gameId ?? prior?.gameId ?? view.gameId;
@@ -292,6 +311,8 @@ class RoomLink {
     }
     this.send({ type: "seen", version: view.version });
     if (prior && view.version < prior.version) return;
+    if (view.gameKind !== "island" || view.phase !== "roll" || view.pausedRemainingMs !== null ||
+        view.phaseId !== prior?.phaseId || prior.gameKind !== "island" || view.roll?.id !== prior.roll?.id) this.clearShake();
     this.update({ view, clockOffset: view.serverNow - Date.now() });
   }
 
@@ -300,6 +321,8 @@ class RoomLink {
       case "sync": {
         window.clearTimeout(this.handshake);
         this.attempting = 0;
+        this.clearShake();
+        this.supportsShake = message.supportsShake === true;
         this.intake(message.view);
         this.synced = true;
         this.override = false;
@@ -314,6 +337,17 @@ class RoomLink {
         this.intake(message.view);
         this.updatePending();
         break;
+      case "shake": {
+        const { view, shakingSeat } = this.state;
+        if (!this.synced || document.hidden || view?.gameKind !== "island" || view.phase !== "roll" ||
+            view.pausedRemainingMs !== null || view.gameId !== message.gameId || view.phaseId !== message.phaseId ||
+            view.actor !== message.seatId || this.session?.seatId === message.seatId) return;
+        if (!message.active) return this.clearShake();
+        window.clearTimeout(this.shakeTimeout);
+        this.shakeTimeout = window.setTimeout(this.clearShake, 2600);
+        if (shakingSeat !== message.seatId) this.update({ shakingSeat: message.seatId });
+        break;
+      }
       case "receipt":
         this.complete(message.receipt);
         this.updatePending();
@@ -388,6 +422,7 @@ class RoomLink {
 export function useRoom(roomCode: string, session: SeatSession | null) {
   const [state, setState] = useState(INITIAL);
   const ref = useRef<RoomLink | null>(null);
+  const sendShake = useCallback((active: boolean) => ref.current?.sendShake(active), []);
   useEffect(() => {
     const link = new RoomLink(roomCode, session, setState);
     ref.current = link;
@@ -400,6 +435,7 @@ export function useRoom(roomCode: string, session: SeatSession | null) {
 
   return {
     ...state,
+    sendShake,
     sendAction: (action: PlatformAction) => void ref.current?.sendAction(action),
     reconnect: () => ref.current?.reconnect(),
     takeControl: () => ref.current?.reconnect(true),

@@ -2,7 +2,8 @@ export const RESOURCES = ["wood", "brick", "wool", "grain", "ore"] as const;
 export type Resource = (typeof RESOURCES)[number];
 export type Counts = Record<Resource, number>;
 export type Bundle = Partial<Counts>;
-export type IslandMode = "classic" | "rush" | "tide";
+export const ISLAND_MODES = ["classic", "rush", "tide", "teams", "beacon"] as const;
+export type IslandMode = (typeof ISLAND_MODES)[number];
 export type RollInterval = 5 | 8 | 12;
 export const SCORE_GOALS = [10, 15, 16, 17] as const;
 export type ScoreGoal = (typeof SCORE_GOALS)[number];
@@ -145,7 +146,7 @@ export interface Winner {
 
 export type EventKind = "join" | "start" | "settlement" | "road" | "city" | "roll" | "discard"
   | "robber" | "steal" | "trade" | "bank-trade" | "buy-development" | "play-development"
-  | "celebrate" | "tide-trade" | "end-turn" | "pause" | "resume" | "finish";
+  | "celebrate" | "tide-trade" | "swap-teams" | "supply" | "gift" | "end-turn" | "pause" | "resume" | "finish";
 export interface PublicEvent {
   pieceId?: string;
   kind: EventKind;
@@ -174,10 +175,27 @@ export interface TideView {
   served: SeatId[];
 }
 
+export type TeamId = 0 | 1;
+export interface TeamsView {
+  sides: TeamId[];
+  sent: SeatId[];
+  scores: [number, number];
+  winner: TeamId | null;
+}
+
+export interface BeaconView {
+  stage: number;
+  needs: Counts;
+  rollsLeft: number;
+  outcome: "lit" | "storm" | null;
+}
+
 export interface PublicState {
   goal?: ScoreGoal;
   rush?: RushView;
   tide?: TideView;
+  teams?: TeamsView;
+  beacon?: BeaconView;
   protocolVersion: 1;
   gameKind: "island";
   gameId: string;
@@ -209,6 +227,8 @@ export interface PublicState {
   event: PublicEvent | null;
 }
 export interface AvailableActions {
+  canGift?: boolean;
+  canSupply?: boolean;
   canCelebrate?: boolean;
   plentyCount?: 0 | 1 | 2;
   developmentPlayed?: true;

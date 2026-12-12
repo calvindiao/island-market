@@ -128,6 +128,8 @@ export function DevelopmentCards(props: Controls) {
           if (actions.plentyCount === 1) effect = "银行仅剩 1 张资源，这次只能领取 1 张。";
         }
         if (card.kind === "knight" && view.rush) effect = "移动盗贼，系统随机选一位相邻玩家，抽 1 张资源。";
+        if (card.kind === "knight" && view.teams) effect = "移动盗贼，随机抽取一位相邻对手的 1 张资源。";
+        if (card.kind === "monopoly" && view.teams) effect = "选一种资源，收走所有对手手中这种资源的全部牌。";
         return <article key={card.id} className="development-card" data-card-kind={card.kind}>
           <div className="development-row">
             <DevelopmentArt kind={card.kind} />

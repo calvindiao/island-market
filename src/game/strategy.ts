@@ -52,7 +52,9 @@ export function chooseRobber(view: PlayerView): string {
       const building = view.buildings[vertexId];
       if (!building) return score;
       const weight = building.kind === "city" ? 2 : 1;
-      return score + (building.seat === view.you.seatId ? -3 : 1) * weight;
+      const ally = building.seat === view.you.seatId ||
+        (view.teams && view.teams.sides[building.seat] === view.teams.sides[view.you.seatId]);
+      return score + (ally ? -3 : 1) * weight;
     }, 0);
   }
   return [...view.you.actions.robberTiles].sort((a, b) => harm(b) - harm(a))[0];
@@ -106,9 +108,22 @@ export function chooseAction(view: PlayerView, denied: Set<string>): Action {
   if (actions.canSkipRoads) {
     return actions.roads.length ? { type: "place-road", edgeId: roadChoice(view) } : { type: "skip-free-roads" };
   }
+  if (view.beacon) {
+    const { stage, needs } = view.beacon;
+    const needed = RESOURCES.filter(r => needs[r] > 0).sort((a, b) => needs[b] - needs[a]);
+    const resource = needed.find(r => view.you.hand[r] > 0);
+    if (resource && actions.canSupply) return { type: "supply", stage: stage as 0 | 1 | 2, resource };
+    for (const want of needed) {
+      const swap = swapForCost(view, { [want]: 1 }, denied);
+      if (swap) return swap;
+    }
+    return { type: "end-turn" };
+  }
   if (actions.cities.length) return { type: "upgrade-city", vertexId: topVertex(view, actions.cities) };
   if (actions.settlements.length) return { type: "place-settlement", vertexId: topVertex(view, actions.settlements) };
-  const pointsLeft = (view.goal ?? WINNING_SCORE) - view.seats[seatId].score - hiddenPoints;
+  const { teams } = view;
+  const score = teams ? teams.scores[teams.sides[seatId]] : view.seats[seatId].score;
+  const pointsLeft = (view.goal ?? WINNING_SCORE) - score - hiddenPoints;
   if (actions.canCelebrate) {
     if (pointsLeft === 1) return { type: "celebrate" };
     // Invest in production when a city or new village is within reach.
@@ -152,5 +167,12 @@ export function chooseAction(view: PlayerView, denied: Set<string>): Action {
   if (actions.canBuyDevelopment) return { type: "buy-development" };
   const buildSwap = swapForCost(view, COSTS.settlement, denied);
   if (buildSwap) return buildSwap;
+  if (teams && actions.canGift) {
+    const teammate = view.seats.filter(s => teams.sides[s.id] === teams.sides[seatId] &&
+      s.resourceCount < view.seats[seatId].resourceCount)
+      .sort((a, b) => a.resourceCount - b.resourceCount)[0];
+    const resource = RESOURCES.find(r => view.you.hand[r] >= 2);
+    if (teammate && resource) return { type: "gift", turn: view.turn, targetSeatId: teammate.id, resource };
+  }
   return { type: "end-turn" };
 }

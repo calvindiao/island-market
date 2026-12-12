@@ -4,10 +4,11 @@ import {
   canPay, countCards, emptyCounts, festivalCost, islandRulesIdForSeats,
 } from "../shared/model";
 import type {
-  AvailableActions, Building, Bundle, Counts, DevelopmentCard, DevelopmentKind, DiscardRequest,
+  AvailableActions, BeaconView, Building, Bundle, Counts, DevelopmentCard, DevelopmentKind, DiscardRequest,
   IslandMap, IslandOptions, IslandRulesId, RushView, TideView, MarketOffer, Phase, PublicEvent, Resource, Roll,
-  ScoreGoal, SeatCount, SeatId, Theft, TradeOffer, TurnRole, Winner,
+  ScoreGoal, SeatCount, SeatId, TeamId, TeamsView, Theft, TradeOffer, TurnRole, Winner,
 } from "../shared/model";
+import { BEACON_ROLLS, BEACON_STAGES, beaconNeeds, validIslandOptions } from "../shared/party";
 import type { Action, Command, ErrorCode } from "../shared/protocol";
 import { islandRulesForSeats } from "./rule-config";
 import type { IslandRuleConfig } from "./rule-config";
@@ -37,11 +38,13 @@ export interface Snapshot {
     roads: Partial<Record<SeatId, number>>;
   };
   tide?: TideView;
+  teams?: Omit<TeamsView, "scores">;
+  beacon?: BeaconView;
   tradeReply?: { from: SeatId; to: SeatId; phaseId: number; accepted: boolean };
   readonly gameKind: "island";
   readonly schemaVersion: 2;
   readonly rulesId: IslandRulesId;
-  readonly rulesVersion: 1;
+  readonly rulesVersion: 1 | 2;
   readonly seatCount: SeatCount;
   readonly rules: IslandRuleConfig;
   gameId: string;
@@ -85,13 +88,29 @@ type LegacySnapshot = Omit<Snapshot,
   map: Omit<IslandMap, "rulesId">;
 };
 
+// Party rooms share the Rush clock. An older Worker must reject them
+// instead of resuming them as individual races with no storm deadline.
+function compatibleRules(saved: Snapshot) {
+  const { teams, beacon, seatCount, rulesVersion } = saved;
+  if (!teams && !beacon) return rulesVersion === 1;
+  if (rulesVersion !== 2 || !saved.rush || saved.tide || (teams && beacon)) return false;
+  if (teams) {
+    return !!saved.goal && saved.goal > WINNING_SCORE && teams.sides?.length === seatCount &&
+      [0, 1].every(side => teams.sides.filter(id => id === side).length === seatCount / 2);
+  }
+  if (!beacon || !Number.isInteger(beacon.stage) || beacon.stage < 0 || beacon.stage > BEACON_STAGES.length ||
+    !Number.isInteger(beacon.rollsLeft) || beacon.rollsLeft < 0 || beacon.rollsLeft > BEACON_ROLLS) return false;
+  const quota = beaconNeeds(beacon.stage, seatCount);
+  return RESOURCES.every(r => Number.isInteger(beacon.needs?.[r]) && beacon.needs[r] >= 0 && beacon.needs[r] <= quota[r]);
+}
+
 export function migrateIslandSnapshot(raw: unknown): Snapshot {
   if (!raw || typeof raw !== "object") throw new Error("Unsupported island snapshot");
   const saved = raw as Snapshot | LegacySnapshot;
   if (saved.goal !== undefined && !SCORE_GOALS.includes(saved.goal)) throw new Error("Unsupported island snapshot");
-  if (saved.schemaVersion === 2 && saved.gameKind === "island" && saved.rulesVersion === 1 && saved.rules
-    && saved.rulesId && saved.rulesId === saved.map?.rulesId) return saved;
-  if (saved.schemaVersion !== 1 || saved.rulesVersion !== 1 || saved.rulesId !== "base_4") {
+  if (saved.schemaVersion === 2 && saved.gameKind === "island" && saved.rules
+    && saved.rulesId && saved.rulesId === saved.map?.rulesId && compatibleRules(saved)) return saved;
+  if (saved.schemaVersion !== 1 || saved.rulesVersion !== 1 || saved.rulesId !== "base_4" || saved.teams || saved.beacon) {
     throw new Error("Unsupported island snapshot");
   }
   return {
@@ -114,28 +133,38 @@ function createPlayer(id: SeatId, name: string): Player {
 export function createSnapshot(map: IslandMap, hostName: string, input: RuleInput, seatCount: SeatCount = 4, options: IslandOptions = {}): Snapshot {
   const rulesId = islandRulesIdForSeats(seatCount);
   if (!rulesId || map.rulesId !== rulesId) throw new Error("Map does not match the island seat count");
-  const goal = options.goal ?? WINNING_SCORE;
+  const goal = options.goal ?? (options.mode === "teams" ? 15 : WINNING_SCORE);
   if (!SCORE_GOALS.includes(goal)) throw new Error("Unsupported score goal");
+  if (!validIslandOptions(options, seatCount)) throw new Error("Unsupported island options");
   const rules = islandRulesForSeats(seatCount);
-  if (options.mode === "rush") {
+  const simultaneous = options.mode === "rush" || options.mode === "teams" || options.mode === "beacon";
+  const interval = options.interval ?? (options.mode === "rush" ? 5 : 8);
+  if (simultaneous) {
     Object.assign(rules.deadlines, {
-      "setup-settlement": 30, "setup-road": 12, action: options.interval ?? 5,
+      "setup-settlement": 30, "setup-road": 12, action: interval,
       discard: 12, robber: 10, steal: 6,
     });
   }
   const bank = emptyCounts();
   for (const resource of RESOURCES) bank[resource] = rules.bankSize;
   return {
-    ...(options.mode === "rush" && { rush: {
-      interval: options.interval ?? 5, nextRobber: 0, votes: [], listings: [], knight: {}, roads: {},
+    ...(simultaneous && { rush: {
+      interval, nextRobber: 0, votes: [], listings: [], knight: {}, roads: {},
+    } }),
+    ...(options.mode === "teams" && { teams: {
+      sides: Array.from({ length: seatCount }, (_, i): TeamId => i % 2 ? 1 : 0), sent: [], winner: null,
+    } }),
+    ...(options.mode === "beacon" && { beacon: {
+      stage: 0, needs: beaconNeeds(0, seatCount), rollsLeft: BEACON_ROLLS, outcome: null,
     } }),
     ...(options.mode === "tide" && { tide: { cargo: ["wood", "brick"], served: [] } satisfies TideView }),
-    gameKind: "island", schemaVersion: 2, rulesId, rulesVersion: 1, seatCount, rules, goal,
+    gameKind: "island", schemaVersion: 2, rulesId, seatCount, rules, goal,
+    rulesVersion: options.mode === "teams" || options.mode === "beacon" ? 2 : 1,
     gameId: input.random.id(), version: 1, map: structuredClone(map),
     seats: [createPlayer(0, hostName)], phase: "lobby", phaseId: 1, actor: null, turn: 0,
     primarySeatId: null, secondarySeatId: null, turnRole: "primary",
     setupStep: null, setupVertex: null, deadlineAt: null, pausedRemainingMs: null,
-    buildings: {}, roads: {}, robberTileId: map.robberStartTileId, bank, deck: [], deckCursor: 0,
+    buildings: {}, roads: {}, robberTileId: options.mode === "beacon" ? "" : map.robberStartTileId, bank, deck: [], deckCursor: 0,
     roll: null, discards: {}, offers: [], returnPhase: null, freeRoadsRemaining: 0,
     awards: { longestRoad: null, largestArmy: null }, lastTheft: null, winner: null, event: null,
   };
@@ -327,8 +356,39 @@ export function hiddenScore(state: Snapshot, seat: SeatId): number {
   return state.seats[seat].development.filter((card) => card.kind === "victory-point").length;
 }
 
+function finish(state: Snapshot, now: number, seatId: SeatId) {
+  state.event = { kind: "finish", seatId };
+  state.returnPhase = null;
+  state.freeRoadsRemaining = 0;
+  if (state.rush) {
+    state.rush.knight = {};
+    state.rush.roads = {};
+    state.rush.votes = [];
+  }
+  transition(state, "finished", now);
+}
+
+export function teamScores(state: Snapshot, revealAll = false): [number, number] {
+  const scores: [number, number] = [0, 0];
+  if (!state.teams) return scores;
+  for (const { id } of state.seats) {
+    const side = state.teams.sides[id];
+    scores[side] += publicScore(state, id) + (revealAll || state.teams.winner === side ? hiddenScore(state, id) : 0);
+  }
+  return scores;
+}
+
 function checkVictory(state: Snapshot, now: number, mover: SeatId) {
-  if (state.turn === 0 || state.phase === "finished") return;
+  if (state.turn === 0 || state.phase === "finished" || state.beacon) return;
+  if (state.teams) {
+    const scores = teamScores(state, true);
+    const first = state.teams.sides[mover];
+    const second = first === 0 ? 1 : 0;
+    const goal = state.goal ?? 15;
+    state.teams.winner = scores[first] >= goal ? first : scores[second] >= goal ? second : null;
+    if (state.teams.winner !== null) finish(state, now, mover);
+    return;
+  }
   // Breaking another player's road may also promote a third player's route.
   const candidates = state.rush ? [mover, ...state.seats.map(s => s.id).filter(id => id !== mover)] : [state.actor];
   for (const seat of candidates) {
@@ -336,16 +396,13 @@ function checkVictory(state: Snapshot, now: number, mover: SeatId) {
     const score = publicScore(state, seat) + hiddenScore(state, seat);
     if (score < (state.goal ?? WINNING_SCORE)) continue;
     state.winner = { seatId: seat, score };
-    state.event = { kind: "finish", seatId: seat };
-    state.returnPhase = null;
-    state.freeRoadsRemaining = 0;
-    if (state.rush) {
-      state.rush.knight = {};
-      state.rush.roads = {};
-    }
-    transition(state, "finished", now);
+    finish(state, now, seat);
     return;
   }
+}
+
+function opponent(state: Snapshot, seat: SeatId, target: SeatId) {
+  return target !== seat && (!state.teams || state.teams.sides[seat] !== state.teams.sides[target]);
 }
 
 function victims(state: Snapshot, seat: SeatId): SeatId[] {
@@ -353,7 +410,7 @@ function victims(state: Snapshot, seat: SeatId): SeatId[] {
   const candidates = new Set<SeatId>();
   for (const vertex of board.tileVertices.get(state.robberTileId) ?? []) {
     const building = state.buildings[vertex];
-    if (building && building.seat !== seat && countCards(state.seats[building.seat].hand) > 0) {
+    if (building && opponent(state, seat, building.seat) && countCards(state.seats[building.seat].hand) > 0) {
       candidates.add(building.seat);
     }
   }
@@ -380,15 +437,37 @@ function canShip(state: Snapshot, seat: SeatId) {
     !state.tide.served.includes(seat) && state.tide.cargo.every(resource => state.seats[seat].hand[resource] > 0);
 }
 
+function deliver(state: Snapshot, resource: Resource, seat: SeatId, now: number) {
+  const beacon = state.beacon!;
+  beacon.needs[resource]--;
+  if (countCards(beacon.needs)) return;
+  beacon.stage++;
+  beacon.needs = beaconNeeds(beacon.stage, state.seatCount);
+  if (beacon.stage === BEACON_STAGES.length) {
+    beacon.outcome = "lit";
+    finish(state, now, seat);
+  }
+}
+
 function rollDice(state: Snapshot, seat: SeatId, { random, now }: RuleInput) {
   const { rush, tide } = state;
   if (rush) {
     state.turn++;
     rush.votes = [];
+    if (state.teams) state.teams.sent = [];
+    if (state.beacon) state.beacon.rollsLeft--;
   }
   const dice: [number, number] = [random.int(6) + 1, random.int(6) + 1];
   state.roll = { id: random.id(), dice, seatId: seat, turn: state.turn };
   const total = dice[0] + dice[1];
+  state.event = { kind: "roll", seatId: seat };
+  if (state.beacon && total === 7) {
+    const { needs } = state.beacon;
+    const gift = RESOURCES.reduce((a, b) => needs[a] >= needs[b] ? a : b);
+    state.deadlineAt = now + state.rush!.interval * 1000;
+    deliver(state, gift, seat, now);
+    return;
+  }
   if (total === 7) {
     if (rush) {
       state.actor = rush.nextRobber;
@@ -412,7 +491,6 @@ function rollDice(state: Snapshot, seat: SeatId, { random, now }: RuleInput) {
     if (rush) state.deadlineAt = now + rush.interval * 1000;
     else transition(state, "action", now);
   }
-  state.event = { kind: "roll", seatId: seat };
 }
 
 // Called only by the server clock. Clients may vote but cannot send this action.
@@ -420,12 +498,17 @@ export function rollOnDeadline(state: Snapshot, input: RuleInput) {
   if (!state.rush || state.phase !== "action" || state.deadlineAt === null ||
       state.pausedRemainingMs !== null || state.deadlineAt > input.now) return null;
   const next = structuredClone(state);
-  rollDice(next, state.rush.nextRobber, input);
+  // Keep the final production available for one full interval.
+  if (next.beacon?.rollsLeft === 0) {
+    next.beacon.outcome = "storm";
+    finish(next, input.now, state.rush.nextRobber);
+  } else rollDice(next, state.rush.nextRobber, input);
   next.version++;
   return next;
 }
 
 function bankRates(state: Snapshot, seat: SeatId): Counts {
+  if (state.beacon) return { wood: 2, brick: 2, wool: 2, grain: 2, ore: 2 };
   const rates: Counts = { wood: 4, brick: 4, wool: 4, grain: 4, ore: 4 };
   for (const port of state.map.ports) {
     if (!port.vertexIds.some((vertex) => state.buildings[vertex]?.seat === seat)) continue;
@@ -481,7 +564,9 @@ export function availableActions(state: Snapshot, seat: SeatId): AvailableAction
     canRoll: roll,
     canEnd: action && !state.rush,
     ...((state.goal ?? WINNING_SCORE) > WINNING_SCORE && { canCelebrate: action && countCards(hand) >= FESTIVAL_PRICE }),
-    ...(state.rush && { canVote: simultaneous }),
+    ...(state.rush && { canVote: simultaneous && state.beacon?.rollsLeft !== 0 }),
+    ...(state.teams && { canGift: action && !state.teams.sent.includes(seat) && countCards(hand) > 0 }),
+    ...(state.beacon && { canSupply: action && RESOURCES.some(r => hand[r] > 0 && state.beacon!.needs[r] > 0) }),
     ...(state.tide && { canShip: enabled && canShip(state, seat) }),
     canBuyDevelopment: action && state.deckCursor < state.deck.length && canPay(hand, COSTS.development),
     canTrade: action && state.turnRole === "primary",
@@ -538,7 +623,7 @@ function playDevelopment(state: Snapshot, seat: SeatId, action: Extract<Action, 
     case "monopoly": {
       const item = resource!;
       for (const other of state.seats) {
-        if (other.id === seat) continue;
+        if (!opponent(state, seat, other.id)) continue;
         player.hand[item] += other.hand[item];
         other.hand[item] = 0;
       }
@@ -655,10 +740,41 @@ function apply(state: Snapshot, seat: SeatId, action: Action, input: RuleInput):
   const active = (own || simultaneous) && state.phase === "action" && !knight && !paving;
   if (state.pausedRemainingMs !== null && action.type !== "resume") return "not-allowed";
   switch (action.type) {
+    case "swap-teams": {
+      const { first, second } = action;
+      if (seat !== 0 || !state.teams || state.phase !== "lobby" ||
+        !state.seats[first] || !state.seats[second] || !opponent(state, first, second)) return "not-allowed";
+      const { sides } = state.teams;
+      [sides[first], sides[second]] = [sides[second], sides[first]];
+      state.phaseId++;
+      state.event = { kind: "swap-teams", seatId: seat };
+      break;
+    }
+    case "gift": {
+      const { targetSeatId, resource } = action;
+      if (!active || !state.teams || !state.seats[targetSeatId] || targetSeatId === seat ||
+        opponent(state, seat, targetSeatId) || state.teams.sent.includes(seat)) return "not-allowed";
+      if (action.turn !== state.turn) return "stale-phase";
+      if (!player.hand[resource]) return "insufficient-resources";
+      player.hand[resource]--;
+      state.seats[targetSeatId].hand[resource]++;
+      state.teams.sent.push(seat);
+      state.event = { kind: "gift", seatId: seat, targetSeatId };
+      break;
+    }
+    case "supply": {
+      if (!active || !state.beacon) return "not-allowed";
+      if (state.beacon.stage !== action.stage || !state.beacon.needs[action.resource]) return "supply-changed";
+      if (!player.hand[action.resource]) return "insufficient-resources";
+      pay(state, seat, { [action.resource]: 1 });
+      state.event = { kind: "supply", seatId: seat };
+      deliver(state, action.resource, seat, now);
+      break;
+    }
     case "start":
       if (seat !== 0 || state.phase !== "lobby") return "not-allowed";
       if (state.seats.length !== state.seatCount) return "not-ready";
-      state.deck = shuffledDeck(state.rules.developmentCounts, random);
+      if (!state.beacon) state.deck = shuffledDeck(state.rules.developmentCounts, random);
       state.actor = 0;
       state.setupStep = 0;
       transition(state, "setup-settlement", now);
@@ -751,7 +867,7 @@ function apply(state: Snapshot, seat: SeatId, action: Action, input: RuleInput):
       break;
     }
     case "vote-roll": {
-      if (!rush || !simultaneous) return "not-allowed";
+      if (!rush || !simultaneous || state.beacon?.rollsLeft === 0) return "not-allowed";
       if (action.turn !== state.turn) return "stale-phase";
       rush.votes = rush.votes.filter(id => id !== seat);
       if (action.ready) rush.votes.push(seat);

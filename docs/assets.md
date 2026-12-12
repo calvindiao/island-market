@@ -6,6 +6,7 @@ The same terrain, pieces, ports, and dice are shared by the 19-, 30-, and 37-til
 | --- | --- |
 | [`art/blender/`](../art/blender/) | Editable Blender models and board and dice demos |
 | [`public/assets/island/glb/`](../public/assets/island/glb/) | Web-ready meshes including the unit-size `harbor_die.glb` |
+| [`public/assets/island/beacon/`](../public/assets/island/beacon/) | Four transparent 512 × 512 WebP renders, from the landing to the lit lighthouse |
 | [`public/assets/island/svg/`](../public/assets/island/svg/) | 2D terrain, pieces, cards, and player markers |
 | [`public/assets/island/audio/`](../public/assets/island/audio/) | Archived WAV and Ogg samples for older builds |
 | [`public/assets/island/anchors.json`](../public/assets/island/anchors.json) | Terrain attachment points for number tokens and the robber |
@@ -14,11 +15,12 @@ See the [terrain preview](../art/terrain-anchors.png), [dice-face preview](../ar
 
 ## Rebuilding the miniatures
 
-Run these commands from the repository root with Blender 5.3. They overwrite the corresponding Blender and GLB files.
+Run these commands from the repository root with Blender 5.3. They overwrite the corresponding Blender, GLB and WebP files.
 
 ```sh
 blender -b --factory-startup -P art/blender/build_island.py
 blender -b --factory-startup -P scripts/build-harbor-die.py
+blender -b --factory-startup -P art/blender/build_beacon.py
 python3 scripts/check-island-assets.py
 node scripts/check-dice-browser.mjs
 ```

@@ -1,9 +1,12 @@
-import { RESOURCE_LABEL, RESOURCES } from "../shared/model";
+import { ISLAND_MODES, RESOURCE_LABEL, RESOURCES } from "../shared/model";
+import { BEACON_ROLLS } from "../shared/party";
 import type { IslandMode, PlayerView, RollInterval, View } from "../shared/model";
 import type { Action } from "../shared/protocol";
 import { ResourceImage } from "./TableMarket";
 
-export const modeNames = { classic: "经典", rush: "极速", tide: "潮汐航线" } as const;
+export const modeNames = {
+  classic: "经典", rush: "极速", tide: "潮汐航线", teams: "双队赛", beacon: "灯塔救援",
+} as const satisfies Record<IslandMode, string>;
 
 function ModeArt({ mode }: { mode: IslandMode }) {
   return <svg aria-hidden="true" width="35" height="32" viewBox="0 0 42 36" stroke="#083651"
@@ -21,6 +24,21 @@ function ModeArt({ mode }: { mode: IslandMode }) {
       <path d="M24 18 39 12 35 29 20 33Z" fill="#ffd779"/>
       <path d="m22 12 5-3-1 2 3 .5-6 2.5 2-2z" fill="#ef6341" strokeWidth=".8"/>
       <path d="M15 17h.2M17 25h.2M28 23h.2M34 18h.2M25 28h.2" strokeWidth="3.3"/>
+    </> : mode === "teams" ? <>
+      <path d="M15 34 30 3M27 34 12 3" stroke="#ffe4a2" strokeWidth="3.5"/>
+      <path d="M15 34 30 3M27 34 12 3"/>
+      <path d="M12 4Q6 4 1 11L6 14 5 21Q12 15 18 16Z" fill="#ff9554"/>
+      <circle cx="10.5" cy="11" r="3.3" fill="#ffed87" strokeWidth="1.2"/>
+      <path d="M30 4Q36 4 41 11L36 14 37 21Q30 15 24 16Z" fill="#3bc7d8"/>
+      <path d="M29 11Q32 8 33 11T37 12" stroke="#fff9e9" strokeWidth="2.2" fill="none"/>
+      <circle cx="21" cy="22" r="2.4" fill="#ffd779"/>
+    </> : mode === "beacon" ? <>
+      <path d="M2 4 17 10V13L2 18ZM40 4 25 10V13L40 18Z" fill="#ffe781" strokeWidth="1"/>
+      <path d="M17 14V7H25V14M16 15 12 32H30L26 15Z" fill="#fff4cf"/>
+      <path d="M14 7 21 1 28 7ZM14 23 27 18 28 24 13 29Z" fill="#f46146"/>
+      <path d="M14 14H28V16H14Z" fill="#36afbe"/>
+      <path d="M21 10V11M21 29V32" strokeWidth="3"/>
+      <path d="M3 32Q8 28 15 32T28 32T39 32" stroke="#50d1dd" strokeWidth="3" fill="none"/>
     </> : <>
       <path d="M20 2v23M20 2l9 3-9 3" fill="#ff6257"/>
       <path d="M18 6Q14 16 4 22L18 20ZM23 9Q33 13 36 22L23 19Z" fill="#fff4cf"/>
@@ -31,18 +49,18 @@ function ModeArt({ mode }: { mode: IslandMode }) {
 }
 
 export function ModePicker({ mode, interval, change, speed, busy }: {
-  mode: IslandMode; interval: RollInterval; change: (mode: IslandMode) => void;
+  mode: IslandMode; interval?: RollInterval; change: (mode: IslandMode) => void;
   speed: (interval: RollInterval) => void; busy: boolean;
 }) {
   return <div className="mode-picker">
     <fieldset aria-label="对局模式" disabled={busy}>
-      {(["classic", "rush", "tide"] as const).map(value =>
+      {ISLAND_MODES.map(value =>
         <label className="home-option" key={value}>
           <input type="radio" name="mode" value={value} checked={mode === value} onChange={() => change(value)} />
           <span><ModeArt mode={value}/>{modeNames[value]}</span>
         </label>)}
     </fieldset>
-    {mode === "rush" && <fieldset className="mode-speed" aria-label="自动投骰间隔" disabled={busy}>
+    {interval && <fieldset className="mode-speed" aria-label="自动投骰间隔" disabled={busy}>
       <legend>同时行动，每隔</legend>
       {([5, 8, 12] as const).map(value => <label className="home-option" key={value}>
         <input type="radio" name="speed" value={value} checked={interval === value} onChange={() => speed(value)}/>
@@ -50,16 +68,22 @@ export function ModePicker({ mode, interval, change, speed, busy }: {
       </label>)}<b>投骰</b>
     </fieldset>}
     {mode === "tide" && <p>商船靠岸时，谁都能拿两种货换一张资源。</p>}
+    {mode === "beacon" && <p><strong>全桌合作</strong> · {BEACON_ROLLS} 次投骰，赶在风暴前点亮灯塔。</p>}
   </div>;
 }
 
 export function ModeNote({ view }: { view: View }) {
   if (!view.rush && !view.tide) return null;
+  const mode = view.teams ? "teams" : view.beacon ? "beacon" : view.rush ? "rush" : "tide";
   return <div className="mode-note">
-    <ModeArt mode={view.rush ? "rush" : "tide"}/>
-    {view.rush ? <span><strong>极速 · 每 {view.rush.interval} 秒投骰</strong>
-      起点按顺序选好后，同时建造、交易、打牌。超过 9 张才需弃牌。</span>
-      : <span><strong>潮汐航线</strong>每次掷出非 7 点，所有人都能到集市向商船换货一次。</span>}
+    <ModeArt mode={mode}/>
+    <span>
+      <strong>{modeNames[mode]}{view.rush && ` · 每 ${view.rush.interval} 秒投骰`}</strong>
+      {view.teams ? "全员同时行动。每轮可送队友 1 张资源。" :
+        view.beacon ? `共 ${BEACON_ROLLS} 次投骰，合力交材料点亮灯塔。全岛银行 2:1 换货。` :
+        view.rush ? "起点按顺序选好后，同时建造、交易、打牌。超过 9 张才需弃牌。" :
+        "每次掷出非 7 点，所有人都能到集市向商船换货一次。"}
+    </span>
   </div>;
 }
 
@@ -89,6 +113,7 @@ export function TideShip({ view, locked, send }: {
 export function VoteButton({ view, locked, send }: {
   view: PlayerView; locked: boolean; send: (action: Action) => void;
 }) {
+  if (view.beacon?.rollsLeft === 0) return null;
   const ready = view.rush!.votes.includes(view.you.seatId);
   return <button type="button" className="rush-vote" title={ready ? "再次点按，撤回同意" : "所有人都同意就立即投骰"} aria-pressed={ready} disabled={locked || !view.you.actions.canVote}
     onClick={() => send({ type: "vote-roll", turn: view.turn, ready: !ready })}>

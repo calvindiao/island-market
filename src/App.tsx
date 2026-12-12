@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { CSSProperties, FormEvent } from "react";
 import { inviteUrl, roomApi, roomPath, roomRequest, sessionFor } from "./client/http";
 import { useRoom, useRoomCountdown } from "./client/useRoom";
@@ -6,6 +6,8 @@ import type { ActiveRoom } from "./client/useRoom";
 import { useRememberRoom } from "./client/recentRoom";
 import { HousePiece } from "./components/SeatEmblem";
 import { ModeNote, TideShip, VoteButton } from "./components/IslandModes";
+import { BeaconQuest, BeaconResult, TeamEmblem, TeamLobby, TeamScores } from "./components/PartyTable";
+import { mapForMode, TEAM_NAMES } from "./shared/party";
 import { Home } from "./components/Home";
 import { BackgroundMusic } from "./components/BackgroundMusic";
 import { ResourceDeal } from "./components/ResourceDeal";
@@ -190,20 +192,20 @@ function playersName(view: View, id: SeatId | null) {
 }
 
 function Scoreboard({ view, gains, festival }: { view: View; gains?: number[]; festival?: { seat: number; started: number } }) {
-  return <ol className="scoreboard" aria-label="公开比分" style={{ "--score-columns": view.seatCount } as CSSProperties}>
+  return <ol className="scoreboard" aria-label={view.beacon ? "全桌玩家" : "公开比分"} style={{ "--score-columns": view.seatCount } as CSSProperties}>
     {SEAT_STYLES.slice(0, view.seatCount).map((style, id) => {
       const seat = view.seats.find((player) => player.id === id);
       const mine = view.viewer === "player" && view.you.seatId === id;
       const gained = gains?.[id] ?? 0;
       const active = view.actor === id && view.phase !== "finished";
-      const role = view.seatCount > 4 && view.phase !== "finished"
+      const role = !view.teams && !view.beacon && view.seatCount > 4 && view.phase !== "finished"
         ? id === view.primarySeatId ? "primary" : id === view.secondarySeatId ? "partner" : undefined
         : undefined;
       const awards = [
         view.awards.longestRoad === id && { id: "longest_road", name: "最长道路" },
         view.awards.largestArmy === id && { id: "largest_guard", name: "最大骑士" },
       ].filter((award): award is { id: string; name: string } => Boolean(award));
-      return <li key={id} className="score-seat" data-active={active} data-seat={id} data-score={seat?.score}>
+      return <li key={id} className="score-seat" data-active={active} data-seat={id} data-score={seat?.score} data-team={view.teams?.sides[id]}>
         {festival?.seat === id && <span role="status" key={festival.started} className="festival-gain">
           <Confetti />庆典 +1
         </span>}
@@ -226,17 +228,19 @@ function Scoreboard({ view, gains, festival }: { view: View; gains?: number[]; f
               <span>资源</span> <b>{seat.resourceCount}</b>
               {gained > 0 && <span className="production-gain" title={`获得 ${gained} 张资源牌`}>+{gained}</span>}
             </span>
-            <span title="发展卡数量" aria-label={`发展卡 ${seat.developmentCount} 张`}>
+            {!view.beacon && <span title="发展卡数量" aria-label={`发展卡 ${seat.developmentCount} 张`}>
               <svg aria-hidden="true" viewBox="0 0 18 18" fill="currentColor">
                 <path d="M3 17V2h3v3h2V2h2v3h2V2h3v15h-4v-4a2 2 0 0 0-4 0v4z" />
               </svg>
               <span>发展</span> <b>{seat.developmentCount}</b>
-            </span>
-            {awards.map((award) => <img key={award.id} src={`${ASSETS}/svg/awards/${award.id}.svg`} title={award.name} alt={award.name} />)}
+            </span>}
+            {!view.beacon && awards.map((award) => <img key={award.id} src={`${ASSETS}/svg/awards/${award.id}.svg`} title={award.name} alt={award.name} />)}
           </div>}
         </div>
-        {seat && view.phase !== "lobby" && <div className="seat-score" aria-label={`公开 ${seat.score} 分，目标 ${view.goal ?? 10} 分`}>
-          <strong key={seat.festivals} title={seat.festivals ? `庆典 ${seat.festivals} 分` : undefined}>{seat.score}</strong><span>{(view.goal ?? 10) > 10 ? "/" + view.goal : "分"}</span>
+        {seat && !view.beacon && view.phase !== "lobby" && <div className="seat-score" aria-label={view.teams
+          ? `${TEAM_NAMES[view.teams.sides[id]]}，个人公开 ${seat.score} 分` : `公开 ${seat.score} 分，目标 ${view.goal ?? 10} 分`}>
+          {view.teams && <TeamEmblem side={view.teams.sides[id]} />}
+          <strong key={seat.festivals} title={seat.festivals ? `庆典 ${seat.festivals} 分` : undefined}>{seat.score}</strong><span>{!view.teams && (view.goal ?? 10) > 10 ? "/" + view.goal : "分"}</span>
         </div>}
       </li>;
     })}
@@ -288,15 +292,16 @@ function Lobby({ code, map, view, room, session, recoveryKey }: {
   const ready = view.seats.length === view.seatCount;
   const canStart = view.viewer === "player" && view.you.actions.canStart;
   const locked = !room.control.write || room.connection !== "ready" || room.pending;
-  return <main className="room-shell lobby-shell" data-phase={view.phase} data-version={view.version} data-connection={room.connection}>
+  return <main className="room-shell lobby-shell" data-phase={view.phase} data-version={view.version} data-connection={room.connection}
+    data-party={view.teams ? "teams" : view.beacon ? "beacon" : undefined}>
     <RoomMeta code={code} room={room} session={session} recoveryKey={recoveryKey} lobby />
     <div className="lobby-grid">
       <section className="lobby-info">
         <div className="section-heading"><h1>等待开桌</h1><span>{view.seats.length} / {view.seatCount} 人</span></div>
         <ModeNote view={view} />
-        {(view.goal ?? 10) > 10 && <p className="room-rules">先到 {view.goal} 分获胜 · 6 张资源可办庆典得 1 分</p>}
+        {(view.goal ?? 10) > 10 && <p className="room-rules">{view.teams && "全队"}先到 {view.goal} 分获胜 · 6 张资源可办庆典得 1 分</p>}
         {!view.rush && view.rulesId === "house_37_v1" && <p className="room-rules"><strong>实验房规</strong></p>}
-        <Scoreboard view={view} />
+        {view.teams ? <TeamLobby view={view} locked={locked} send={room.sendAction} /> : <Scoreboard view={view} />}
         {session?.host && <button className="primary start-game" type="button" disabled={!canStart || locked}
           onClick={() => room.sendAction({ type: "start" })}>开始游戏</button>}
         <p className="private-note">
@@ -306,7 +311,7 @@ function Lobby({ code, map, view, room, session, recoveryKey }: {
         {session && <RecoveryDetails code={code} initialKey={recoveryKey} />}
       </section>
       <section className="lobby-map">
-        <div className="section-heading"><h2>{map.name}</h2><span>{map.tiles.length} 格 · {map.ports.length} 港</span></div>
+        <div className="section-heading"><h2>{map.name}</h2><span>{map.tiles.length} 格 · {view.beacon ? "全岛 2:1" : map.ports.length + " 港"}</span></div>
         <MapPreview map={map} />
         <p>{map.description}</p>
       </section>
@@ -324,6 +329,7 @@ function Deadline({ view, offset }: { view: View; offset: number }) {
   if (seconds === null) return null;
   const rapid = view.rush && view.phase === "action";
   const time = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+  const clockLabel = rapid ? (view.beacon?.rollsLeft === 0 ? "风暴" : "投骰") : "超时代办";
   return <div className="deadline" role="timer" data-testid="deadline" data-deadline-at={view.deadlineAt ?? undefined} data-overdue={seconds === 0}>
     {rapid && <svg className="rush-gauge" viewBox="0 0 48 48" aria-hidden="true">
       <circle cx="24" cy="24" r="21" stroke="#28566a" />
@@ -331,7 +337,7 @@ function Deadline({ view, offset }: { view: View; offset: number }) {
         strokeDasharray={Math.min(100, 100 * seconds / view.rush!.interval) + " 100"} />
     </svg>}
     <strong>{rapid ? seconds : time}</strong>
-    {view.pausedRemainingMs !== null ? <span>已暂停</span> : view.rush ? <span>{rapid ? "投骰" : "超时代办"}</span> : seconds === 0 ? <span>超时仍可操作</span> : <span>阶段计时</span>}
+    <span>{view.pausedRemainingMs !== null ? "已暂停" : view.rush ? clockLabel : seconds === 0 ? "超时仍可操作" : "阶段计时"}</span>
   </div>;
 }
 
@@ -352,11 +358,30 @@ function TurnBanner({ room, view }: { room: ActiveRoom; view: View }) {
   const paused = view.pausedRemainingMs !== null;
   const locked = !room.control.write || room.connection !== "ready" || room.pending;
   const hostAction = view.viewer === "player" && (view.you.actions.canPause || view.you.actions.canResume);
+  if (view.beacon?.outcome) return <BeaconResult beacon={view.beacon} seatCount={view.seatCount}><Confetti /></BeaconResult>;
+  if (view.teams && view.teams.winner !== null) {
+    const side = view.teams.winner;
+    const members = view.seats.filter(seat => view.teams!.sides[seat.id] === side);
+    const hidden = view.teams.scores[side] - members.reduce((sum, seat) => sum + seat.score, 0);
+    return <section className="winner-banner team-result" data-testid="winner">
+      <div><h1><TeamEmblem side={side} />{TEAM_NAMES[side]}获胜</h1>
+        <p>{members.map(member => member.name).join("、")}</p></div>
+      <Confetti />
+      <div className="winning-score"><strong>{view.teams.scores[side]}</strong><span>分</span>
+        {hidden > 0 && <small>含 {hidden} 暗分</small>}</div>
+    </section>;
+  }
   if (view.winner) return <section className="winner-banner" data-testid="winner">
     <div><span>对局结束</span><h1>{playersName(view, view.winner.seatId)} 获胜</h1></div>
     <Confetti />
     <div className="winning-score"><strong>{view.winner.score}</strong><span>分</span></div>
   </section>;
+  const lastChance = view.beacon?.rollsLeft === 0;
+  const modeLabel = view.teams ? "双队赛" : view.beacon ? "灯塔救援" : view.rush ? "极速" : view.tide ? "潮汐" : "";
+  const rapidHint = view.beacon ? (lastChance ? "风暴即将到来" : "7 点自动补 1 张")
+    : `下次 7 点 · ${playersName(view, view.rush?.nextRobber ?? null)}`;
+  const phaseLabel = rapid ? (lastChance ? "最后交料时间" : "同时行动")
+    : view.phase === "discard" ? `等待 ${view.discarding.length} 人弃牌` : `${who} · ${PHASE_LABEL[view.phase]}`;
   return <section className="turn-banner" data-rapid={rapid || undefined} data-mine={mine} aria-label="当前阶段">
     <svg className="turn-signal" width="40" height="40" viewBox="0 0 40 40" aria-hidden="true">
       <path d="M8 35V5M3 35h10" stroke="#fff9e9" strokeWidth="3" strokeLinecap="round" />
@@ -365,16 +390,16 @@ function TurnBanner({ room, view }: { room: ActiveRoom; view: View }) {
       <path d="M10 7h5v14h-5z" fill="#fff9e9" />
     </svg>
     <div className="turn-main">
-      <span>{rapid ? `下次 7 点 · ${playersName(view, view.rush!.nextRobber)}` : <>
-        {view.rush ? "极速 · " : view.tide ? "潮汐 · " : ""}{setup ? `开局第 ${Math.floor((view.setupStep ?? 0) / view.seatCount) + 1} 轮` : `第 ${view.turn} 回合`}
+      <span>{rapid ? rapidHint : <>
+        {modeLabel && modeLabel + " · "}{setup ? `开局第 ${Math.floor((view.setupStep ?? 0) / view.seatCount) + 1} 轮` : `第 ${view.turn} 回合`}
         {!view.rush && view.rulesId === "house_37_v1" && " · 实验房规"}</>}</span>
-      <h1>{paused ? "对局暂停" : rapid ? "同时行动" : view.phase === "discard" ? `等待 ${view.discarding.length} 人弃牌` : `${who} · ${PHASE_LABEL[view.phase]}`}</h1>
+      <h1>{paused ? "对局暂停" : phaseLabel}</h1>
       {view.primarySeatId !== null && view.secondarySeatId !== null && <div className="turn-pair" role="group" aria-label="本回合行动顺序">
         <span data-current={view.turnRole === "primary"}>主行动 <strong>{playersName(view, view.primarySeatId)}</strong></span>
         <span data-current={view.turnRole === "partner"}>配对行动 <strong>{playersName(view, view.secondarySeatId)}</strong></span>
       </div>}
     </div>
-    {rapid && !paused && (view.viewer === "player"
+    {rapid && !paused && !lastChance && (view.viewer === "player"
       ? <VoteButton view={view} send={room.sendAction} locked={locked}/>
       : <span className="rush-tally">提前投 {view.rush!.votes.length}/{view.seatCount}</span>)}
     <Deadline view={view} offset={room.clockOffset} />
@@ -471,7 +496,8 @@ function GameTable({ code, map, view, room, session, recoveryKey }: {
   }
   return <main className={`room-shell table-shell${privateView ? "" : " public-table"}`}
     data-phase={view.phase} data-version={view.version} data-actor={view.actor ?? undefined} data-connection={room.connection}
-    data-mode={view.rush ? "rush" : view.tide ? "tide" : "classic"} data-turn-role={view.turnRole}>
+    data-mode={view.rush ? "rush" : view.tide ? "tide" : "classic"} data-turn-role={view.turnRole}
+    data-party={view.teams ? "teams" : view.beacon ? "beacon" : undefined}>
     <RoomMeta code={code} room={room} session={session} recoveryKey={recoveryKey} />
     <TurnBanner room={room} view={view} />
     {view.viewer === "public" && view.tableOffer && <QuoteSummary offer={view.tableOffer} seats={view.seats} />}
@@ -482,11 +508,13 @@ function GameTable({ code, map, view, room, session, recoveryKey }: {
     <ResourceDeal deal={feedback.deal} viewerSeat={privateView?.you.seatId} />
     <div id="table-roster">
       <Scoreboard view={view} gains={feedback.production?.gains} festival={feedback.festival} />
-      {privateView && <button type="button" className="roster-open" aria-label="查看公开比分" aria-controls="table-sheet"
+      {privateView && <button type="button" className="roster-open" aria-label={view.beacon ? "查看全桌玩家" : "查看公开比分"} aria-controls="table-sheet"
         aria-expanded={popup.sheet === "roster"} onClick={() => popup.select("roster")} />}
     </div>
     <div className="table-grid">
       <div className="table-board-column">
+        {view.teams && <TeamScores view={view} locked={locked} send={room.sendAction} />}
+        {view.beacon && !view.beacon.outcome && <BeaconQuest view={view} locked={locked} send={room.sendAction} />}
         <section id="table-board" className="map-panel" aria-label="棋盘">
           <div className="section-heading">
             <h2>{map.name}</h2>
@@ -494,7 +522,7 @@ function GameTable({ code, map, view, room, session, recoveryKey }: {
               onClick={() => choose(quick.mode)}>
               <img src={`${ASSETS}/svg/board/${quick.icon}.svg`} alt="" />可{quick.title}
             </button>}
-            <span>{view.goal ?? 10} 分获胜</span>
+            {view.beacon ? <span>灯塔救援</span> : <span>{view.teams && "全队 "}{view.goal ?? 10} 分获胜</span>}
           </div>
           {pickHint && (quick && mode
             ? <button type="button" className="map-instruction cancel-build" onClick={() => choose(null)} aria-label="取消建造">
@@ -514,7 +542,8 @@ function GameTable({ code, map, view, room, session, recoveryKey }: {
             onClick={() => popup.select(null)}>×</button>}
           <div className="table-sheet-body" ref={popup.body}>
             {popup.sheet === "roster" && <section className="private-panel sheet-scores">
-              <h2>公开比分 · {view.goal ?? 10} 分获胜</h2><Scoreboard view={view} />
+              <h2>{view.beacon ? "全桌玩家" : `公开比分 · ${view.teams ? "全队 " : ""}${view.goal ?? 10} 分获胜`}</h2>
+              {view.teams && <TeamScores view={view} />}<Scoreboard view={view} />
             </section>}
             <DicePanel rapid={!!view.rush} roll={view.roll} roller={view.rush ? "全桌" : view.phase === "roll" ? playersName(view, view.actor) : view.roll ? playersName(view, view.roll.seatId) : undefined}
               shortcut={rollShortcut} onShake={room.sendShake} shakeTrack={room.shakeTrack} launch={room.diceLaunch}
@@ -539,11 +568,13 @@ function LiveRoom({ code, session, invite, recoveryKey, joined }: {
 }) {
   const room = useRoom(code, session);
   useRememberRoom(code, room.view?.viewer === "player", room.view?.phase === "finished");
-  if (room.credentialLost && session) return <JoinPage code={code} invite={invite} joined={joined} reason={room.message} />;
   const view = room.view;
-  const map = view && view.gameKind !== "number-cove" && PLAYABLE_MAPS.find(
+  const template = view && view.gameKind !== "number-cove" && PLAYABLE_MAPS.find(
     ({ id, templateVersion }) => id === view.mapId && templateVersion === view.templateVersion,
   );
+  const rescue = view?.gameKind === "island" && !!view.beacon;
+  const map = useMemo(() => template && mapForMode(template, rescue ? "beacon" : undefined), [template, rescue]);
+  if (room.credentialLost && session) return <JoinPage code={code} invite={invite} joined={joined} reason={room.message} />;
   return <>
     {!view ? <main className="entry-shell">
       <section className="entry-panel connection-panel" data-connection={room.connection}>

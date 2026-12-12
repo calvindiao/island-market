@@ -11,6 +11,7 @@ import { mapsForSeats } from "../src/shared/maps";
 import { countCards, FESTIVAL_PRICE, RESOURCES, SCORE_GOALS, WINNING_SCORE } from "../src/shared/model";
 import type { DevelopmentKind, IslandMap, IslandMode, PublicSeat, ScoreGoal, SeatCount, SeatId } from "../src/shared/model";
 import { commandSchema, type Action } from "../src/shared/protocol";
+import { BEACON_ROLLS, beaconNeeds } from "../src/shared/party";
 
 function clock(seed: number): RuleInput {
   let serial = 0;
@@ -29,7 +30,7 @@ function audit(state: Snapshot, played: number, goal: ScoreGoal, festivals: numb
   assert.equal(state.deckCursor, played + state.seats.reduce((sum, s) => sum + s.development.length, 0));
   const screen = projectView(state, null, 0);
   assert.equal(screen.viewer, "public");
-  assert.equal(screen.goal, goal);
+  assert.equal(screen.goal, state.beacon ? undefined : goal);
   for (const name of ["you", "deck", "deckCursor", "bank", "lastTheft", "offers"]) {
     assert(!Object.hasOwn(screen, name), name);
   }
@@ -45,7 +46,29 @@ function audit(state: Snapshot, played: number, goal: ScoreGoal, festivals: numb
     assert(!("hand" in seat || "development" in seat || "hiddenPoints" in seat));
     points[id] += development.filter(card => card.kind === "victory-point").length;
   }
-  if (state.winner) {
+  if (state.teams) {
+    const { sides, winner } = state.teams;
+    assert.equal(state.winner, null);
+    assert.equal(state.phase === "finished", winner !== null);
+    for (const side of [0, 1] as const) {
+      const players = screen.seats.filter(s => sides[s.id] === side);
+      assert.equal(players.length, state.seatCount / 2);
+      const full = players.reduce((total, s) => total + points[s.id], 0);
+      const visible = players.reduce((total, s) => total + s.score, 0);
+      assert.equal(screen.teams!.scores[side], winner === side ? full : visible);
+      if (winner === side) assert(full >= goal);
+      else if (winner === null) assert(full < goal);
+    }
+  } else if (state.beacon) {
+    const { needs, stage, outcome, rollsLeft } = state.beacon;
+    const quota = beaconNeeds(stage, state.seatCount);
+    assert(RESOURCES.every(r => needs[r] >= 0 && needs[r] <= quota[r]));
+    assert(rollsLeft >= 0 && rollsLeft <= BEACON_ROLLS);
+    assert.equal(state.winner, null);
+    assert.equal(state.phase === "finished", outcome !== null);
+    assert.equal(outcome === "lit", stage === 3);
+    if (outcome === "storm") assert.equal(rollsLeft, 0);
+  } else if (state.winner) {
     assert.equal(state.phase, "finished");
     assert.equal(state.deadlineAt, null);
     assert.equal(state.winner.score, points[state.winner.seatId]);
@@ -81,7 +104,9 @@ function player(state: Snapshot, seat: SeatId) {
 function game(map: IslandMap, size: SeatCount, mode: IslandMode, index: number, goal: ScoreGoal) {
   const input = clock(10000 + size * 100 + index);
   const interval = ([5, 8, 12] as const)[index % 3];
-  let state = createSnapshot(map, "Host", input, size, { mode, goal, ...(mode === "rush" && { interval }) });
+  let state = createSnapshot(map, "Host", input, size, {
+    mode, ...(mode !== "beacon" && { goal }), ...(["rush", "beacon", "teams"].includes(mode) && { interval }),
+  });
   for (let i = 1; i < size; i++) state = joinSnapshot(state, "Player " + i)!.state;
   const ids = state.seats.map(seat => seat.id);
   const used = new Set<string>();
@@ -89,7 +114,8 @@ function game(map: IslandMap, size: SeatCount, mode: IslandMode, index: number, 
   const shipped = new Set<string>();
   const festivals = ids.map(() => 0);
   const counts = { commands: 0, rolls: 0, timed: 0, purchases: 0, plays: 0, shipments: 0, festivals: 0 };
-  for (let step = 0; !state.winner && step < 4000; step++) {
+  const waiting = new Set<SeatId>();
+  for (let step = 0; state.phase !== "finished" && step < 4000; step++) {
     input.now += 650;
     const before = state;
     if (state.rush && state.deadlineAt !== null && input.now >= state.deadlineAt) {
@@ -101,7 +127,8 @@ function game(map: IslandMap, size: SeatCount, mode: IslandMode, index: number, 
       let seat = state.seats.find(s => state.discards[s.id])?.id ?? state.actor ?? 0;
       let ship: Action | undefined;
       if (state.rush && state.phase === "action") {
-        const pending = ids.filter(id => !state.rush!.votes.includes(id));
+        const pending = ids.filter(id => !state.rush!.votes.includes(id) && !waiting.has(id));
+        if (!pending.length) continue;
         seat = pending[step % pending.length];
       }
       if (state.tide && state.phase === "action") {
@@ -119,6 +146,10 @@ function game(map: IslandMap, size: SeatCount, mode: IslandMode, index: number, 
       const denied = new Set<string>();
       for (;;) {
         const action: Action = ship ?? (state.phase === "lobby" ? { type: "start" } : practiceAction(view, denied));
+        if (action.type === "end-turn" && state.beacon?.rollsLeft === 0) {
+          waiting.add(seat);
+          break;
+        }
         const command = commandSchema.parse({
           type: "command", id: input.random.id(), gameId: state.gameId, phaseId: state.phaseId, action,
         });
@@ -143,7 +174,8 @@ function game(map: IslandMap, size: SeatCount, mode: IslandMode, index: number, 
         }
         if (action.type === "tide-trade") counts.shipments++;
         if (action.type === "buy-development") {
-          auditPurchase(state, seat);
+          // The winning team's final total deliberately includes hidden points.
+          if (!state.teams || state.phase !== "finished") auditPurchase(state, seat);
           counts.purchases++;
         }
         if (action.type === "play-development") {
@@ -166,15 +198,17 @@ function game(map: IslandMap, size: SeatCount, mode: IslandMode, index: number, 
     if (step % 71 === 0) state = migrateIslandSnapshot(JSON.parse(JSON.stringify(state)));
     audit(state, played.length, goal, festivals);
   }
-  assert(state.winner, "No winner within 4000 steps");
+  assert.equal(state.phase, "finished", "No result within 4000 steps");
+  assert.equal(state.deadlineAt, null);
   const kept = state.seats.flatMap(player => player.development.map(card => card.kind));
   assert.deepEqual([...played, ...kept].sort(), state.deck.slice(0, state.deckCursor).sort());
-  return counts;
+  return { ...counts, lit: Number(state.beacon?.outcome === "lit") };
 }
 
 function check(mode: IslandMode, goal: ScoreGoal) {
-  const totals = { games: 0, commands: 0, rolls: 0, timed: 0, purchases: 0, plays: 0, shipments: 0, festivals: 0 };
+  const totals = { games: 0, commands: 0, rolls: 0, timed: 0, purchases: 0, plays: 0, shipments: 0, festivals: 0, lit: 0 };
   for (const size of [4, 5, 6, 7, 8] as const) {
+    if (mode === "teams" && size % 2) continue;
     for (const [index, map] of mapsForSeats(size).entries()) {
       try {
         const counts = game(map, size, mode, index, goal);
@@ -185,14 +219,19 @@ function check(mode: IslandMode, goal: ScoreGoal) {
       }
     }
   }
-  assert.equal(totals.games, 40);
-  assert(totals.plays && totals.rolls);
+  assert.equal(totals.games, mode === "teams" ? 24 : 40);
+  assert(totals.rolls);
+  if (mode === "beacon") assert(totals.lit > 0 && totals.plays === 0);
+  else assert(totals.plays);
   if (mode === "rush") assert(totals.timed > 0);
   if (mode === "tide") assert(totals.shipments > 0);
   assert.equal(totals.festivals > 0, goal > WINNING_SCORE);
-  console.log(mode, goal, JSON.stringify(totals));
+  console.log(mode, mode === "beacon" ? BEACON_ROLLS + " rolls" : goal, JSON.stringify(totals));
 }
 
+check("beacon", WINNING_SCORE);
+for (const goal of SCORE_GOALS) if (goal > WINNING_SCORE) check("teams", goal);
+if (process.argv.includes("--party")) process.exit(0);
 for (const goal of SCORE_GOALS) {
   for (const mode of ["classic", "tide", "rush"] as const) check(mode, goal);
 }

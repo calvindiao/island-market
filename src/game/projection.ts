@@ -1,12 +1,14 @@
 import { countCards, WINNING_SCORE } from "../shared/model";
 import type { MarketOffer, PublicState, SeatId, View } from "../shared/model";
-import { availableActions, hiddenScore, publicScore } from "./rules";
+import { availableActions, hiddenScore, publicScore, teamScores } from "./rules";
 import type { Snapshot } from "./rules";
 
 export function projectView(state: Snapshot, seatId: SeatId | null, now: number): View {
   const goal = state.goal ?? WINNING_SCORE;
   const publicState: PublicState = {
-    goal,
+    ...(!state.beacon && { goal }),
+    ...(state.teams && { teams: { ...structuredClone(state.teams), scores: teamScores(state) } }),
+    ...(state.beacon && { beacon: structuredClone(state.beacon) }),
     ...(state.rush && { rush: {
       interval: state.rush.interval, votes: [...state.rush.votes], nextRobber: state.rush.nextRobber,
     } }),

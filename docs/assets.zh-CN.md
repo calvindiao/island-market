@@ -8,6 +8,8 @@
 
 实际对局使用 `harbor_die.glb`。浏览器用同一份模型绘制象牙色和深海蓝两颗骰子，根据服务器返回的点数确定朝上的骰面。原始烘焙片段保留在 Blender 演示素材里。[六组骰面截图](../art/dice-faces.png)
 
+「灯塔救援」使用 Blender 渲染的[四张透明 WebP 图片](../public/assets/island/beacon/)，每张为 512 × 512 像素。手机和公共屏根据房间进度显示地基、塔身、装好灯的塔顶和点亮的灯塔。
+
 ## 重建网页模型
 
 在仓库根目录运行以下命令。Blender 5.3 会覆盖对应的源文件和网页模型。
@@ -15,6 +17,7 @@
 ```sh
 blender -b --factory-startup -P art/blender/build_island.py
 blender -b --factory-startup -P scripts/build-harbor-die.py
+blender -b --factory-startup -P art/blender/build_beacon.py
 python3 scripts/check-island-assets.py
 node scripts/check-dice-browser.mjs
 ```

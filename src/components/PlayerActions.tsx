@@ -115,13 +115,13 @@ function ResourceSelect({ value, onChange, label, disabled }: {
 function BankForm({ view, locked, send }: Controls) {
   const [give, setGive] = useState<Resource | "">("");
   const [want, setWant] = useState<Resource | "">("");
-  const ratio = give ? view.you.actions.bankRates[give] : 4;
+  const ratio = give ? view.you.actions.bankRates[give] : view.beacon ? 2 : 4;
   const valid = give && want && give !== want && view.you.hand[give] >= ratio;
   return <form className="action-sheet trade-form" aria-label="银行交易" onSubmit={(event) => {
     event.preventDefault();
     if (!locked && valid) send({ type: "bank-trade", give, want });
   }}>
-    <div className="section-heading"><h3>银行与港口</h3><strong className="trade-ratio">{ratio}:1</strong></div>
+    <div className="section-heading"><h3>{view.beacon ? "全岛银行" : "银行与港口"}</h3><strong className="trade-ratio">{ratio}:1</strong></div>
     <div className="field-grid">
       <ResourceSelect value={give} onChange={setGive} label="交给银行" disabled={locked} />
       <ResourceSelect value={want} onChange={setWant} label="从银行取得" disabled={locked} />
@@ -177,13 +177,13 @@ function BuildActions({ view, locked, send, mode, choose }: Controls & { mode: B
       </button>
       <BundleDisplay bundle={COSTS[option.id]} />
     </div>)}
-    <div className="build-action">
+    {!view.beacon && <div className="build-action">
       <button className="secondary" type="button" disabled={locked || !actions.canBuyDevelopment || !canPay(view.you.hand, COSTS.development)}
         onClick={() => send({ type: "buy-development" })}>
         <img src={`${ASSETS}/development/card_back.svg`} alt="" />买发展卡
       </button>
       <BundleDisplay bundle={COSTS.development} />
-    </div>
+    </div>}
   </div>;
 }
 
@@ -238,10 +238,10 @@ export function PlayerActions({ view, locked, send, mode, choose, marketOpen, ro
           ? <div><small>消耗</small><BundleDisplay bundle={preview} /></div>
           : <small>{locked ? "需要 6 张资源" : `还差 ${FESTIVAL_PRICE - countCards(view.you.hand)} 张资源`}</small>}
       </div>}
-      <PurchaseReceipt view={view} />
+      {!view.beacon && <PurchaseReceipt view={view} />}
       <div className="inline-actions trade-tabs">
         <button type="button" className="secondary" aria-pressed={bankOpen} disabled={locked || !actions.canBankTrade}
-          onClick={() => setBankOpen(!bankOpen)}>银行交易</button>
+          onClick={() => setBankOpen(!bankOpen)}>{view.beacon ? "全岛银行 2:1" : "银行交易"}</button>
       </div>
       {partner && <p className="private-note">配对行动可与银行或港口交换。</p>}
       {bankOpen && <BankForm view={view} locked={locked || !actions.canBankTrade} send={send} />}
@@ -250,6 +250,6 @@ export function PlayerActions({ view, locked, send, mode, choose, marketOpen, ro
       <p>还有 {view.freeRoadsRemaining} 条免费道路可铺。</p>
       <button type="button" className="secondary" disabled={locked} onClick={() => send({ type: "skip-free-roads" })}>结束铺路</button>
     </section>}
-    {view.phase !== "finished" && <DevelopmentCards view={view} locked={locked} send={send} roomMessage={roomMessage} />}
+    {!view.beacon && view.phase !== "finished" && <DevelopmentCards view={view} locked={locked} send={send} roomMessage={roomMessage} />}
   </>;
 }

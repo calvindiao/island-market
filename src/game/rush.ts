@@ -1,4 +1,5 @@
 import type { GameSnapshot, RuleInput } from "../platform/contracts";
+import { DICE_ROLL_MS, RESULT_HOLD_MS } from "../shared/islandTiming";
 import { nextComputerSeat, playComputer } from "./practice";
 import { projectView } from "./projection";
 import { applyCommand, rollOnDeadline, type Snapshot } from "./rules";
@@ -14,7 +15,14 @@ export function rushWake(state: Snapshot, now: number, previous?: number) {
   if (state.deadlineAt === null || state.pausedRemainingMs !== null) return null;
   if (nextComputerSeat(state) === null) return state.deadlineAt;
   const delay = state.phase === "action" ? 340 : 570;
-  return Math.min(state.deadlineAt, previous ?? Infinity, now + delay);
+  const due = Math.min(previous ?? Infinity, now + delay);
+  // Give the human first pick of the outstanding supplies, including on
+  // the opening hand. A bot shouldn't finish a stage under the dice tray.
+  if (state.beacon && state.rush && state.phase === "action") {
+    const start = state.deadlineAt - state.rush.interval * 1000;
+    return Math.min(state.deadlineAt, Math.max(due, start + DICE_ROLL_MS + RESULT_HOLD_MS + 600));
+  }
+  return Math.min(state.deadlineAt, due);
 }
 
 export function advanceRush(state: Snapshot, input: RuleInput) {
@@ -22,7 +30,8 @@ export function advanceRush(state: Snapshot, input: RuleInput) {
   if (state.deadlineAt > input.now) return playComputer(state, input);
   if (state.phase === "action") {
     const rolled = rollOnDeadline(state, input);
-    return rolled && { state: rolled, seat: state.rush.nextRobber, action: { type: "roll" } as const };
+    const type = state.beacon?.rollsLeft === 0 ? "storm" : "roll";
+    return rolled && { state: rolled, seat: state.rush.nextRobber, action: { type } as const };
   }
 
   // The opening and a seven are bounded. A disconnected seat can't strand

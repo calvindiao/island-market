@@ -66,7 +66,8 @@ export function useTableSheet(view: PlayerView | null, movingRobber: boolean) {
     };
   }, [sheet]);
 
-  return { sheet, select, body, close, label: sheet && sheetNames[sheet] };
+  const label = sheet === "roster" && view?.beacon ? "全桌玩家" : sheet && sheetNames[sheet];
+  return { sheet, select, body, close, label };
 }
 
 const icons = {
@@ -104,7 +105,7 @@ export function TableDock({ view, sheet, select, locked, send, rollButton }: {
     ? accepts ? `${accepts} 人应约` : "我的报价"
     : marketOffer.responses[seatId] ? "已回应" : "新报价";
   let target: Sheet = "roster";
-  let label = "查看比分";
+  let label = view.beacon ? "查看玩家" : "查看比分";
   if (actions.discard || actions.victims.length) {
     target = "obligation";
     label = actions.discard ? "选择弃牌" : "选择玩家";

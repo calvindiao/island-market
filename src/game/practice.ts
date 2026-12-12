@@ -1,5 +1,5 @@
 import type { GameSnapshot, RuleInput } from "../platform/contracts";
-import { canPay, countCards } from "../shared/model";
+import { canPay, countCards, RESOURCES } from "../shared/model";
 import type { IslandMap, IslandOptions, PlayerView, SeatId } from "../shared/model";
 import type { Action } from "../shared/protocol";
 import { projectView } from "./projection";
@@ -31,7 +31,20 @@ export function nextComputerSeat(state: Snapshot): SeatId | null {
     const { votes, listings } = state.rush;
     const bots = state.seats.slice(1);
     const reply = bots.find(({ id }) => listings.some(offer => offer.from !== id && !offer.responses[id]));
-    return reply?.id ?? bots.find(({ id }) => !votes.includes(id))?.id ?? null;
+    if (reply) return reply.id;
+    const { beacon } = state;
+    if (beacon) {
+      // A new stage may need a card from someone who already voted.
+      const helper = bots.find(({ hand }) => RESOURCES.some(r => hand[r] && beacon.needs[r]));
+      if (helper) return helper.id;
+      // With no more votes, only schedule a bank move if at least one
+      // exchange can succeed. An idle table must still wake for the storm.
+      if (beacon.rollsLeft === 0) {
+        if (!RESOURCES.some(r => beacon.needs[r] && state.bank[r])) return null;
+        return bots.find(({ hand }) => RESOURCES.some(r => hand[r] >= 2))?.id ?? null;
+      }
+    }
+    return bots.find(({ id }) => !votes.includes(id))?.id ?? null;
   }
   if (state.marketOffer) {
     const market = state.marketOffer;
@@ -54,7 +67,7 @@ export function practiceAction(view: PlayerView, denied = new Set<string>()): Ac
     return { type: "respond-trade", offerId: offer.id, revision: offer.revision, response: accept ? "accept" : "decline" };
   }
   const action = chooseAction(view, denied);
-  if (view.rush && action.type === "end-turn") return { type: "vote-roll", ready: true, turn: view.turn };
+  if (view.you.actions.canVote && action.type === "end-turn") return { type: "vote-roll", ready: true, turn: view.turn };
   return action;
 }
 

@@ -85,6 +85,17 @@
   font-family: "Arial", "Liberation Sans", sans-serif;
   letter-spacing: -.025em;
 }
+/* An HTML-style 3px outline spans three whole board units inside this SVG.
+   Use the target's own geometry to mark keyboard focus at every zoom level. */
+.island-svg .pickable:focus-visible { outline: none; }
+.island-svg .pickable:focus-visible .edge-selection {
+  stroke-dasharray: .16 .12;
+  stroke-linecap: butt;
+}
+.island-svg .pickable:focus-visible .tile-choice-outline {
+  stroke: #103c57;
+  stroke-dasharray: .18 .09;
+}
 .island-svg .pickable:is(:hover, :focus-visible, :active) .vertex-selection {
   stroke: #fff;
   stroke-width: .056;

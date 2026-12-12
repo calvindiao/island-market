@@ -6,17 +6,22 @@
 
 六种地形的 Blender 源文件和网页 GLB 均已补上 `robber_anchor` 和 `token_center`。同一块地形重复摆放时使用相同的局部坐标。手机视图已经逐一检查森林、砖丘、牧场、麦田、矿山与沙漠的盗贼落点。每张图都保留了整盘和放大后的画面。[可编辑源文件](../art/blender/) · [网页模型](../public/assets/island/glb/) · [锚点坐标](../public/assets/island/anchors.json) · [六种地形实拍](../art/terrain-anchors.png)
 
-双骰使用已有的六段烘焙动画，服务端给两颗骰子分别指定终态。浏览器逐一渲染过 36 种组合。校验包括拖动只提交一次、减弱动态效果、静默恢复骰点和模型下载失败时切换为二维骰子。[六组骰面截图](../art/dice-faces.png)
+实际对局使用 `harbor_die.glb`。浏览器用同一份模型绘制象牙色和深海蓝两颗骰子，根据服务器返回的点数确定朝上的骰面。原始烘焙片段保留在 Blender 演示素材里。[六组骰面截图](../art/dice-faces.png)
 
-## 已经收到什么
+## 重建网页模型
 
-| 类型 | 素材包内容 | 首局用法 |
-| --- | --- | --- |
-| 三维 | 18 个独立 GLB，共 2,515,828 字节，约 2.40 MiB。另有对应的 18 份 Blender 源文件和 2 个演示场景。 | 手机先加载 SVG，按需加载骰子、骰盘和整盘模型。只给浏览器分发运行时文件。 |
-| 二维 | 39 个 SVG，含 5 个资源、5 个发展卡图标和 1 个卡背、2 个奖章、8 个席位符号、18 个棋盘组件。 | 直接用于私有手牌、小屏按钮、公共棋盘和轻量骰面。数字、文字与选中态由网页绘制。 |
-| 声音 | 7 组，每组都有 WAV 原稿和 Ogg 网页版本。 | 陶骰两种碰声、落毡、落子、翻牌、交易、轮到我。第一次主动触摸后启用，可独立静音。 |
+在仓库根目录运行以下命令。Blender 5.3 会覆盖对应的源文件和网页模型。
 
-我核对了 ZIP 内文件、GLB 节点与骰子片段名称。包内附带的 Validator 和无头 Chrome 报告记录了 18 个模型载入、36 种双骰组合，以及 37 格静态示例的 75,702 个三角形、47 次绘制。正式网页的阴影、交互和手机温升都要另测。
+```sh
+blender -b --factory-startup -P art/blender/build_island.py
+blender -b --factory-startup -P scripts/build-harbor-die.py
+python3 scripts/check-island-assets.py
+node scripts/check-dice-browser.mjs
+```
+
+六种地形、海岸石块、道路、村庄和带城墙的城市由第一个脚本生成。浏览器按地块坐标旋转地形及其盗贼落点。骰子的建模脚本生成圆角、凹陷的点阵、黄铜镶边和单点面的罗盘纹样。
+
+[HarborScore.ts](../src/components/HarborScore.ts) 用 Web Audio 实时合成配乐、海浪与浮标铃声。右上角的音乐按钮控制这三层声音，骰盘内可单独开关碰撞音效。
 
 ## 以后修改地形时可复用的 Blender 提示词
 

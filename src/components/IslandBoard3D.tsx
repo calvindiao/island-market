@@ -31,7 +31,7 @@ interface Runtime {
   board: IslandBoardScene;
   display: BoardDisplay;
   draw: () => void;
-  cameraChanged: () => void;
+  cameraChanged: (reset?: boolean) => void;
   refreshOverlays: () => void;
   update: (props: IslandBoard3DProps) => void;
 }
@@ -51,13 +51,22 @@ function projectOverlays(runtime: Runtime, layer: HTMLDivElement) {
   layer.style.setProperty("--island-overlay-scale", String(1 / view.magnification));
   const items = new Map([...runtime.display.marks, ...runtime.display.targets].map((item) => [item.key, item]));
   layer.style.setProperty("--island-token-size", `${Math.round(THREE.MathUtils.clamp(view.scale * 0.43, 19, 47))}px`);
-  layer.style.setProperty("--island-seat-size", `${Math.round(THREE.MathUtils.clamp(view.scale * 0.30, 11, 21))}px`);
+  const seatSize = Math.round(THREE.MathUtils.clamp(view.scale * 0.26, 10, 18));
+  layer.style.setProperty("--island-seat-size", `${seatSize}px`);
   for (const element of layer.children) {
     if (!(element instanceof HTMLElement)) continue;
     const item = element.dataset.islandPosition && items.get(element.dataset.islandPosition);
     if (!item) continue;
     const { x, y } = fullView.project(item.point);
-    element.style.transform = `translate(${x}px, ${y}px) translate(-50%, -50%) scale(var(--island-overlay-scale))`;
+    let badgeOffset = "";
+    if (item.kind === "seat") {
+      if (item.piece === "building") badgeOffset = " translateY(-54%)";
+      else {
+        const distance = view.scale * .069 + seatSize * .43;
+        badgeOffset = ` translate(${distance * item.normal.x}px, ${distance * item.normal.y}px)`;
+      }
+    }
+    element.style.transform = `translate(${x}px, ${y}px) translate(-50%, -50%) scale(var(--island-overlay-scale))${badgeOffset}`;
     element.style.visibility = x >= 0 && x <= view.width && y >= 0 && y <= view.height ? "visible" : "hidden";
     if (item.kind === "edge") {
       const [a, b] = item.points.map((point) => fullView.project(point));
@@ -199,10 +208,17 @@ export default function IslandBoard3D(props: IslandBoard3DProps) {
       });
     }
 
-    function cameraChanged() {
+    function cameraChanged(reset = false) {
       viewport.dataset.zoomed = String((runtime.current?.board.view.magnification ?? 1) > 1);
       draw();
       window.clearTimeout(detailTimer);
+      // A full-map reset ends the gesture. Restore the native resolution in
+      // the same frame, even if a previous pinch had queued a detail pass.
+      if (reset) {
+        detailZoom = 1;
+        overlaysDirty = true;
+        return;
+      }
       detailTimer = window.setTimeout(() => {
         const current = runtime.current;
         if (!current) return;
@@ -364,7 +380,7 @@ export default function IslandBoard3D(props: IslandBoard3DProps) {
     if (multiplier) view.zoomAt(multiplier, { x: view.width / 2, y: view.height / 2 });
     else view.reset();
     setAlternatives(null);
-    active.cameraChanged();
+    active.cameraChanged(multiplier === undefined);
   }
 
   const options = alternatives?.keys.flatMap((key) => display?.targets.find((target) => target.key === key) ?? []) ?? [];

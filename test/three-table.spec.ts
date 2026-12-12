@@ -71,10 +71,23 @@ test("a 3D seat builds on Twin Ridges and drag-rolls the same dice seen on three
     await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
     await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: x + 34, y: y - 18 }] });
     await expect(pad).toHaveAttribute("data-pressed", "true");
+    // Observe the first rendered frame on the page, before the drag is released.
+    // A software-rendered WebGL frame can outlast a round trip to the test runner.
+    const throwFrame = host.waitForFunction(() => {
+      const overlay = document.querySelector('.table-throw[data-phase-dice="rolling"]');
+      const canvas = overlay?.querySelector(".throw-stage canvas");
+      if (!overlay || !canvas) return false;
+      const rect = canvas.getBoundingClientRect();
+      return {
+        total: document.querySelector('[data-testid="roll-total"]')?.textContent,
+        roller: overlay.querySelector(".throw-roller")?.textContent,
+        fullScreen: rect.width === innerWidth && rect.height === innerHeight,
+      };
+    }, undefined, { timeout: 8000 });
     await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
     const dice = host.locator(".island-dice");
     await expect(dice).not.toHaveAttribute("data-roll-id", "");
-    await expect(host.getByTestId("roll-total")).toHaveText("滚动中");
+    expect(await (await throwFrame).jsonValue()).toEqual({ total: "滚动中", roller: "山岬 投骰", fullScreen: true });
     const rollId = (await dice.getAttribute("data-roll-id"))!;
     await expect(dice).toHaveAttribute("data-motion", "rest");
     const total = await host.getByTestId("roll-total").innerText();
@@ -86,6 +99,7 @@ test("a 3D seat builds on Twin Ridges and drag-rolls the same dice seen on three
     await host.reload();
     await expect(host.locator(".island-dice")).toHaveAttribute("data-roll-id", rollId);
     await expect(host.locator(".island-dice")).toHaveAttribute("data-motion", "rest");
+    await expect(host.locator(".table-throw")).toHaveCount(0);
     await button(host, "骰盘").tap();
     expect(await host.getByTestId("roll-total").innerText()).toBe(total);
   } finally {

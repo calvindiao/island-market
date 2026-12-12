@@ -201,10 +201,16 @@ for (const mobile of [false, true]) {
         const floatingDice = page.locator(".table-throw");
         await expect(floatingDice).toBeInViewport();
         await expect(floatingDice).toHaveAttribute("data-phase-dice", "rolling");
-        await expect(floatingDice.locator(".throw-cube")).toHaveCount(2);
+        const fullScreen = await floatingDice.boundingBox();
+        expect(fullScreen).toEqual({ x: 0, y: 0, ...page.viewportSize() });
+        if (await dice.getAttribute("data-view") === "3d") {
+          await expect(floatingDice.locator(".throw-stage canvas")).toBeVisible();
+        } else {
+          await expect(floatingDice.locator(".throw-cube")).toHaveCount(2);
+        }
         await expect(floatingDice).toHaveAttribute("data-phase-dice", "landed");
         const [left, right] = view!.roll!.dice;
-        await expect(floatingDice).toHaveText(`${left} + ${right} = ${left + right}`);
+        await expect(floatingDice.locator(".throw-result")).toHaveText(`${left} + ${right} = ${left + right}`);
         expect(await page.evaluate(() => scrollY)).toBe(boardScroll);
         await expect(floatingDice).toHaveCount(0);
         await expect.poll(() => view?.roll?.turn).toBe(5);

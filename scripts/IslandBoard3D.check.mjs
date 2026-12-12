@@ -73,6 +73,17 @@ try {
   const readBox = () => svg.getAttribute("viewBox");
   const fullBox = await readBox();
   if (process.env.ISLAND_BOARD_2D_PROOF) await page.locator(".board-content").screenshot({ path: process.env.ISLAND_BOARD_2D_PROOF });
+  // A generic CSS focus outline grows to several tiles in SVG coordinates.
+  await page.evaluate(() => window.showChoices("edge"));
+  const roads = svg.locator(".edge-choice");
+  await roads.first().focus();
+  await page.keyboard.press("Tab");
+  const focusedRoad = roads.nth(1);
+  await expect(focusedRoad).toBeFocused();
+  await expect(focusedRoad).toHaveCSS("outline-style", "none");
+  await expect(focusedRoad.locator(".edge-selection")).not.toHaveCSS("stroke-dasharray", "none");
+  await expectPick(page, () => focusedRoad.press("Enter"), "edge", await focusedRoad.getAttribute("data-edge-id"));
+  await page.evaluate(() => window.showChoices("vertex"));
   await expectPick(page, () => svgVertex("v:-2,2").tap(), "vertex", "v:-2,2");
   const leftSite = await center(svgVertex("v:0,2"));
   const rightSite = await center(svgVertex("v:1,1"));

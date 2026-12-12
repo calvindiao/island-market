@@ -1,48 +1,66 @@
 import { useEffect, useRef, useState } from "react";
 import { Music2, VolumeOff } from "lucide-react";
+import { createHarborScore } from "./HarborScore";
 
 const preference = "island.music.enabled";
-const soundtrack = "/assets/island/audio/web/tidal-harbor.m4a";
+
+function savedPreference() {
+  try { return localStorage.getItem(preference) === "1"; }
+  catch { return false; }
+}
 
 export function BackgroundMusic() {
-  const player = useRef<HTMLAudioElement>(null);
-  const [playing, setPlaying] = useState(false);
+  const [enabled, setEnabled] = useState(savedPreference);
   const [unavailable, setUnavailable] = useState(false);
+  const player = useRef<ReturnType<typeof createHarborScore> | null>(null);
+
+  async function start() {
+    if (document.hidden) return;
+    try {
+      player.current ??= createHarborScore();
+      await player.current.play();
+    } catch {
+      setUnavailable(true);
+      setEnabled(false);
+      player.current?.dispose();
+      player.current = null;
+    }
+  }
 
   useEffect(() => {
-    const audio = player.current;
-    if (!audio) return;
-    audio.volume = .3;
-    try {
-      if (localStorage.getItem(preference) === "1") void audio.play().catch(() => {});
-    } catch { /* The control still works when storage is unavailable. */ }
-  }, []);
-
-  async function toggle() {
-    const audio = player.current;
-    if (!audio) return;
-    const enable = audio.paused;
-    try {
-      if (enable) {
-        setUnavailable(false);
-        await audio.play();
-      } else {
-        audio.pause();
-      }
-    } catch (error) {
-      // A second tap can pause the track before play() settles.
-      if (error instanceof DOMException && error.name === "AbortError") return;
-      setUnavailable(true);
-      return;
+    if (!enabled) return;
+    // Mobile browsers may require a fresh gesture after a reload or an interruption.
+    function unlock(event: Event) {
+      if (event.target instanceof Element && event.target.closest(".music-toggle")) return;
+      if (!player.current?.playing()) void start();
     }
-    try { localStorage.setItem(preference, audio.paused ? "0" : "1"); } catch { /* Optional preference. */ }
+    function visibility() {
+      if (document.hidden) player.current?.pause();
+      else if (player.current) void start();
+    }
+    document.addEventListener("pointerup", unlock);
+    document.addEventListener("keydown", unlock);
+    document.addEventListener("visibilitychange", visibility);
+    return () => {
+      document.removeEventListener("pointerup", unlock);
+      document.removeEventListener("keydown", unlock);
+      document.removeEventListener("visibilitychange", visibility);
+    };
+  }, [enabled]);
+
+  useEffect(() => () => player.current?.dispose(), []);
+
+  function toggle() {
+    setUnavailable(false);
+    setEnabled(!enabled);
+    if (enabled) player.current?.pause();
+    else void start();
+    try { localStorage.setItem(preference, enabled ? "0" : "1"); } catch { /* Optional preference. */ }
   }
 
   return <div className="music-control">
-    <audio ref={player} src={soundtrack} preload="none" loop
-      onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} />
-    <button type="button" className="music-toggle" aria-label="背景音乐" title={playing ? "关闭背景音乐" : "播放背景音乐"} aria-pressed={playing} onClick={() => void toggle()}>
-      {playing ? <Music2 size={17} /> : <VolumeOff size={17} />}<span>音乐{playing ? "开" : "关"}</span>
+    <button type="button" className="music-toggle" aria-label="背景音乐" title={enabled ? "关闭配乐和海浪声" : "开启配乐和海浪声"} aria-pressed={enabled} onClick={toggle}>
+      {enabled ? <Music2 size={17} /> : <VolumeOff size={17} />}<span>音乐{enabled ? "开" : "关"}</span>
     </button>
     {unavailable && <span role="status" className="music-status">音乐暂不可播放</span>}
   </div>;

@@ -37,6 +37,7 @@ try {
       assert.equal(await page.getByTestId("roll-total").innerText(), "滚动中");
       assert.equal(await page.getByRole("status").innerText(), "正在投骰…");
       await page.waitForSelector('.island-dice[data-motion="rest"]');
+      await page.waitForSelector('.table-throw', { state: 'detached' });
       await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
       assert.equal(await page.getByRole("status").innerText(), left + " + " + right + " = " + (left + right));
       images.push((await page.locator(".island-dice__canvas").screenshot()).toString("base64"));
@@ -77,6 +78,7 @@ try {
   assert.equal(leftFaces.size, 6); assert.equal(rightFaces.size, 6);
   await page.evaluate(() => window.showRoll([1, 5], true));
   await page.getByText("1 + 5 = 6", { exact: true }).waitFor();
+  assert.equal(await page.locator(".table-throw").count(), 0);
   assert.equal(await page.locator(".island-dice").getAttribute("data-motion"), "rest");
   if (process.env.ISLAND_DICE_PROOF) {
     const sheet = await browser.newPage({ viewport: { width: 720, height: 410 }, deviceScaleFactor: 1 });
@@ -109,6 +111,10 @@ try {
   assert.equal(await flat.evaluate(() => window.submissions), 0);
   await touch("touchEnd");
   assert.equal(await flat.evaluate(() => window.submissions), 1);
+  await flat.evaluate(() => window.showRoll([2, 4], false));
+  await flat.locator('.table-throw[data-phase-dice="rolling"]').waitFor();
+  assert.equal(await flat.locator(".throw-cube").count(), 2);
+  await flat.getByText("2 + 4 = 6", { exact: true }).first().waitFor();
 
   const phone = await browser.newPage({ hasTouch: true, reducedMotion: "reduce" });
   await phone.addInitScript(() => {

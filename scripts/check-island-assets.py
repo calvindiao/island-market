@@ -93,6 +93,21 @@ def up_component(vector, quat):
             + 2 * (y*z - x*w) * vector[2])
 
 
+def harbor_die_checks():
+    die = Glb("harbor_die")
+    enamel = next(p for p in die.doc["meshes"][0]["primitives"]
+                  if die.doc["materials"][p["material"]]["name"] == "enamel")
+    points = die.values(enamel["attributes"]["POSITION"])
+    normals = die.values(enamel["attributes"]["NORMAL"])
+    # Only the bottom of each recessed pip is parallel to the die face.
+    for face, axis in enumerate(POINT_NORMALS, start=1):
+        centers = {point for point, normal in zip(points, normals, strict=True)
+                   if math.dist(normal, axis) < .01
+                   and sum(x * y for x, y in zip(point, axis)) > .45}
+        assert len(centers) == face, (face, len(centers))
+    print("Harbor die pip counts match all six gameplay face normals.")
+
+
 def dice_checks():
     die, tray = Glb("die"), Glb("dice_tray")
     clips = {a["name"]: a for a in die.doc["animations"]}
@@ -115,9 +130,10 @@ def dice_checks():
                 assert relative_x > 2 * math.sqrt(3) * .16, (left, right)
                 for center, pos in zip(centers, (a,b), strict=True):
                     assert abs(center[0]+pos[0]) < 1.315 and abs(center[2]+pos[2]) < .626
-    print("36 dice pairs, six final face normals and both tray anchors verified.")
+    print("Legacy animations verified for 36 dice pairs and both tray anchors.")
 
 
 if __name__ == "__main__":
     terrain_checks()
+    harbor_die_checks()
     dice_checks()

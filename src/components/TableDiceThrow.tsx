@@ -1,16 +1,14 @@
 import { createPortal } from "react-dom";
-import { useLayoutEffect, useRef, useState } from "react";
-import type { CSSProperties, RefObject } from "react";
-import type { Roll } from "../shared/model";
+import { useLayoutEffect, useRef, type CSSProperties, type RefObject } from "react";
+import type { DiceFaces } from "./IslandDiceScene";
 import { DICE_ROLL_MS } from "./IslandDiceTiming";
 import "./TableDiceThrow.css";
 
-// The two rotations bring the requested face to the front of the cube.
+// CSS cube for browsers without WebGL and players who chose 2D.
 const faceTurns = [[0, 0], [0, -90], [90, 0], [-90, 0], [0, 90], [0, 180]] as const;
-
 function Die({ value }: { value: number }) {
   const [x, y] = faceTurns[value - 1];
-  return <span className="throw-die" aria-hidden="true">
+  return <span className="throw-die">
     <span className="throw-cube" style={{ "--end-x": x + "deg", "--end-y": y + "deg" } as CSSProperties}>
       {faceTurns.map((_, index) => <span className="throw-face" key={index}>
         <img alt="" src={`/assets/island/svg/board/dice_${index + 1}.svg`} />
@@ -19,43 +17,72 @@ function Die({ value }: { value: number }) {
   </span>;
 }
 
-export function TableDiceThrow({ roll, syncKey, reducedMotion, panel }: {
-  roll: Roll | null; syncKey: number; reducedMotion: boolean; panel: RefObject<HTMLElement | null>;
-}) {
-  const previous = useRef({ id: roll?.id, syncKey });
-  const [phase, setPhase] = useState<"rolling" | "landed" | null>(null);
-  const id = roll?.id;
+// The compass is stamped into the cloth once. Only the dice redraw during a throw.
+function Compass() {
+  const ref = useRef<HTMLCanvasElement>(null);
   useLayoutEffect(() => {
-    const prior = previous.current;
-    previous.current = { id, syncKey };
-    setPhase(null);
-    if (!id || id === prior.id || syncKey !== prior.syncKey || document.hidden) return;
-    const pad = panel.current?.querySelector(".island-dice__pad");
-    const rect = pad?.getBoundingClientRect();
-    const dockTop = document.querySelector(".dock-actions")?.getClientRects().length
-      ? document.querySelector(".table-dock")?.getBoundingClientRect().top : undefined;
-    const bottom = dockTop && dockTop > 0 ? dockTop : window.innerHeight;
-    if (rect && rect.height > 0 && Math.min(rect.bottom, bottom) - Math.max(rect.top, 0) >= rect.height * .8) return;
-    setPhase(reducedMotion ? "landed" : "rolling");
-    const duration = reducedMotion ? 0 : DICE_ROLL_MS;
-    const landing = window.setTimeout(() => setPhase("landed"), duration);
-    const dismiss = window.setTimeout(() => setPhase(null), duration + 950);
-    const stop = () => {
-      window.clearTimeout(landing);
-      window.clearTimeout(dismiss);
-    };
-    const hide = () => {
-      if (document.hidden) { stop(); setPhase(null); }
-    };
-    document.addEventListener("visibilitychange", hide);
-    return () => { stop(); document.removeEventListener("visibilitychange", hide); };
-  }, [id, syncKey, reducedMotion, panel]);
+    const ctx = ref.current?.getContext("2d");
+    if (!ctx) return;
+    ctx.clearRect(0, 0, 1024, 1024);
+    ctx.save();
+    ctx.translate(512, 512);
+    ctx.strokeStyle = "#e5c178";
+    for (const radius of [228, 236, 349, 395, 404, 412]) {
+      ctx.beginPath();
+      ctx.arc(0, 0, radius, 0, Math.PI * 2);
+      ctx.lineWidth = radius === 404 ? 4 : 1.4;
+      ctx.stroke();
+    }
+    for (let i = 0; i < 120; i++) {
+      ctx.rotate(Math.PI / 60);
+      ctx.lineWidth = i % 5 ? 1.6 : 3;
+      ctx.beginPath();
+      ctx.moveTo(0, -395);
+      ctx.lineTo(0, i % 5 ? -382 : -357);
+      ctx.stroke();
+    }
+    for (let i = 0; i < 16; i++) {
+      const length = i % 2 ? 212 : i % 4 ? 314 : 454;
+      const half = i % 2 ? 15 : 32;
+      for (const side of [-1, 1]) {
+        ctx.beginPath();
+        ctx.moveTo(0, -70);
+        ctx.lineTo(side * half, -122);
+        ctx.lineTo(0, -length);
+        ctx.closePath();
+        ctx.fillStyle = side === 1 ? "#e4bd7070" : "#06303c";
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      }
+      ctx.rotate(Math.PI / 8);
+    }
+    ctx.restore();
+  }, []);
+  return <canvas className="throw-compass" ref={ref} width="1024" height="1024" />;
+}
 
-  if (!phase || !roll) return null;
-  const [left, right] = roll.dice;
-  return createPortal(<div key={id} className="table-throw" data-phase-dice={phase} aria-hidden="true"
+interface ThrowProps {
+  dice: DiceFaces;
+  phase: "rolling" | "landed";
+  roller?: string;
+  stage: RefObject<HTMLDivElement | null>;
+  useModel: boolean;
+  reduced: boolean;
+}
+
+export function TableDiceThrow({ dice, phase, roller, stage, useModel, reduced }: ThrowProps) {
+  const [left, right] = dice;
+  const result = <span className="throw-result">{left} + {right} = <b>{left + right}</b></span>;
+  if (reduced) {
+    return createPortal(<div className="throw-still" aria-hidden="true">{result}</div>, document.body);
+  }
+  return createPortal(<div className="table-throw" data-phase-dice={phase} aria-hidden="true"
     style={{ "--throw-time": `${DICE_ROLL_MS}ms` } as CSSProperties}>
-    <div className="throw-tray"><Die value={left} /><Die value={right} /></div>
-    <span className="throw-result">{phase === "landed" ? `${left} + ${right} = ${left + right}` : "投骰中"}</span>
+    <Compass />
+    <div className="throw-stage" ref={stage} />
+    {!useModel && <div className="throw-tray"><Die value={left} /><Die value={right} /></div>}
+    {roller && <span className="throw-roller">{roller} 投骰</span>}
+    {phase === "landed" && result}
   </div>, document.body);
 }

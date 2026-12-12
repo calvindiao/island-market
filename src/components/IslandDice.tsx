@@ -2,12 +2,14 @@ import { DiceHeading } from "./DiceHeading";
 import { useLayoutEffect, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import type { DiceFaces, DiceScene } from "./IslandDiceScene";
 import { createDiceSound } from "./IslandDiceSound";
-import { DICE_ROLL_MS, FINAL_TAP_MS, FIRST_LANDING_MS, SECOND_LANDING_MS } from "./IslandDiceTiming";
+import { DICE_ROLL_MS, FINAL_TAP_MS, FIRST_LANDING_MS, RESULT_HOLD_MS, SECOND_LANDING_MS } from "./IslandDiceTiming";
+import { TableDiceThrow } from "./TableDiceThrow";
 import { usePhoneShake } from "./usePhoneShake";
 import "./IslandDice.css";
 
 export interface IslandDiceProps {
   roll: { id: string; dice: DiceFaces } | null;
+  roller?: string;
   canRoll: boolean;
   onLanded?: (id: string) => void;
   onRoll: () => void | Promise<unknown>;
@@ -25,7 +27,7 @@ function remember(key: string, enabled: boolean) {
 }
 
 const restFaces: DiceFaces = [1, 1];
-export function IslandDice({ roll, canRoll, onRoll, onLanded, disabled = false, reducedMotion = false, syncKey = 0 }: IslandDiceProps) {
+export function IslandDice({ roll, roller, canRoll, onRoll, onLanded, disabled = false, reducedMotion = false, syncKey = 0 }: IslandDiceProps) {
   const [preferFlat, setPreferFlat] = useState(() => remembered("flat"));
   const [muted, setMuted] = useState(() => remembered("muted"));
   const [systemReduced, setSystemReduced] = useState(() => window.matchMedia("(prefers-reduced-motion: reduce)").matches);
@@ -33,10 +35,11 @@ export function IslandDice({ roll, canRoll, onRoll, onLanded, disabled = false, 
   const [ready, setReady] = useState(false);
   const [pressed, setPressed] = useState(false);
   const [waiting, setWaiting] = useState(false);
-  const [playing, setPlaying] = useState(false);
-  const [flatDuringRoll, setFlatDuringRoll] = useState(false);
-  const [tumble, setTumble] = useState<DiceFaces | null>(null);
-  const canvas = useRef<HTMLCanvasElement>(null);
+  const [phase, setPhase] = useState<"rolling" | "landed" | null>(null);
+  const playing = phase === "rolling";
+  const started = useRef(0);
+  const stage = useRef<HTMLDivElement>(null);
+  const inline = useRef<HTMLSpanElement>(null);
   const pad = useRef<HTMLButtonElement>(null);
   const scene = useRef<DiceScene | null>(null);
   const sound = useRef<ReturnType<typeof createDiceSound> | null>(null);
@@ -78,8 +81,7 @@ export function IslandDice({ roll, canRoll, onRoll, onLanded, disabled = false, 
   function stopEffects() {
     timers.current.forEach(window.clearTimeout);
     timers.current = [];
-    setPlaying(false);
-    setTumble(null);
+    setPhase(null);
   }
   function clearWait() {
     window.clearTimeout(waitTimer.current);
@@ -118,7 +120,7 @@ export function IslandDice({ roll, canRoll, onRoll, onLanded, disabled = false, 
 
   useEffect(() => {
     setReady(false);
-    const element = canvas.current;
+    const element = inline.current;
     if (!useCanvas || !element) return;
     const controller = new AbortController();
     function unavailable() {
@@ -158,29 +160,37 @@ export function IslandDice({ roll, canRoll, onRoll, onLanded, disabled = false, 
     if (simpleMotion) {
       scene.current?.settle(faces);
       onLanded?.(currentId);
-      timers.current = [window.setTimeout(() => impact(2), 80)];
+      setPhase("landed");
+      timers.current = [
+        window.setTimeout(() => impact(2), 80),
+        window.setTimeout(() => setPhase(null), RESULT_HOLD_MS),
+      ];
       return;
     }
-    setFlatDuringRoll(!scene.current);
-    scene.current?.play(faces);
-    setPlaying(true);
-    setTumble([3, 6]);
+    started.current = performance.now();
+    setPhase("rolling");
     timers.current = [
-      window.setTimeout(() => impact(0, .45), 105),
-      window.setTimeout(() => setTumble([5, 2]), 140),
-      window.setTimeout(() => setTumble([2, 4]), 285),
+      ...[35, 112, 202, 275, 352, 432].map((ms, i) => window.setTimeout(() => impact(i % 2, .36 + i * .042), ms)),
       window.setTimeout(() => impact(1), FIRST_LANDING_MS),
-      window.setTimeout(() => setTumble([faces[0], 5]), FIRST_LANDING_MS),
       window.setTimeout(() => impact(0, .82), SECOND_LANDING_MS),
-      window.setTimeout(() => setTumble(null), SECOND_LANDING_MS),
       window.setTimeout(() => impact(2, .8), FINAL_TAP_MS),
+      window.setTimeout(() => setPhase("landed"), DICE_ROLL_MS),
       window.setTimeout(() => {
-        scene.current?.settle(faces);
-        setPlaying(false);
+        setPhase(null);
         onLanded?.(currentId);
-      }, DICE_ROLL_MS),
+      }, DICE_ROLL_MS + RESULT_HOLD_MS),
     ];
   }, [currentId, syncKey, simpleMotion]);
+
+  // Keep one GPU context for the small tray and the full-screen throw, even when
+  // the phone's dice sheet is closed. A late model joins at the current frame.
+  useLayoutEffect(() => {
+    const dice = scene.current;
+    if (!dice || !ready) return;
+    dice.present(stage.current);
+    if (phase === "rolling") dice.play(currentFaces.current, started.current);
+    else dice.settle(currentFaces.current);
+  }, [phase, ready, currentId, syncKey]);
 
   useEffect(() => {
     if (!canRoll || disabled) {
@@ -250,7 +260,7 @@ export function IslandDice({ roll, canRoll, onRoll, onLanded, disabled = false, 
   if (phone.shaking) caption = "停稳后投骰";
   if (pressed) caption = "松手投骰";
   if (waiting || playing) caption = "正在投骰…";
-  const showCanvas = ready && useCanvas && !(playing && flatDuringRoll);
+  const showCanvas = ready && useCanvas;
   return <form id="table-roll" onSubmit={event => { event.preventDefault(); submit(); }} className="island-dice" aria-label="骰盘" data-view={showCanvas ? "3d" : "2d"}
       data-motion={playing ? "rolling" : "rest"} data-roll-id={currentId ?? ""}>
     <DiceHeading rolling={playing} total={roll && !playing ? faces[0] + faces[1] : undefined} />
@@ -260,9 +270,9 @@ export function IslandDice({ roll, canRoll, onRoll, onLanded, disabled = false, 
         onPointerDown={down} onPointerMove={move} onPointerUp={e => release(e, true)}
         onPointerCancel={e => release(e, false)} onLostPointerCapture={e => release(e, false)}
         onClick={e => { if (e.detail === 0) submit(); }}>
-      {useCanvas && <canvas ref={canvas} style={{ visibility: showCanvas ? "visible" : "hidden" }} className="island-dice__canvas" aria-hidden="true" />}
+      {useCanvas && <span ref={inline} className="island-dice__inlay" aria-hidden="true" />}
       {!showCanvas && <span className="island-dice__flat" key={currentId} aria-hidden="true">
-        {(tumble ?? faces).map((v, i) => <img key={i} draggable={false} alt="" src={"/assets/island/svg/board/dice_" + v + ".svg"} />)}
+        {faces.map((v, i) => <img key={i} draggable={false} alt="" src={"/assets/island/svg/board/dice_" + v + ".svg"} />)}
       </span>}
     </button>
     <div className="island-dice__caption">
@@ -277,6 +287,8 @@ export function IslandDice({ roll, canRoll, onRoll, onLanded, disabled = false, 
         onClick={() => { if (!muted) sound.current?.unlock(); void phone.toggle(); }}>摇手机投骰</button>
       {phone.notice && <small role="status">{phone.notice}</small>}
     </div>}
+    {phase && roll && <TableDiceThrow key={roll.id} roller={roller} dice={faces} phase={phase}
+      stage={stage} useModel={showCanvas} reduced={simpleMotion} />}
   </form>;
 }
 

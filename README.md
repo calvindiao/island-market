@@ -49,6 +49,8 @@ On phones, the bottom bar takes you to the board, hand or market. Its last butto
 
 When placing an opening village on a phone, tap **选择路口** to preview a site. The first three suggestions have the highest total probability dots on adjacent tiles. You can browse all legal sites, inspect the location on the board, then tap **在此建村** to confirm. Tapping a single highlighted circle directly on the board places the village immediately.
 
+When someone rolls, every connected screen shows the same two dice and total. Turn on **音乐** for a synthesized melody, waves and a distant buoy bell. The dice tray has its own sound switch. With reduced motion enabled, the result appears immediately.
+
 Reopening the same room in the same browser restores your seat. Save a one-time recovery code from the room menu before switching devices or clearing site data.
 
 ## Repository layout

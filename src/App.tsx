@@ -469,7 +469,8 @@ function GameTable({ code, map, view, room, session, recoveryKey }: {
             {popup.sheet === "roster" && <section className="private-panel sheet-scores">
               <h2>公开比分</h2><Scoreboard view={view} />
             </section>}
-            <DicePanel roll={view.roll} canRoll={Boolean(actions?.canRoll)} disabled={locked}
+            <DicePanel roll={view.roll} roller={view.roll ? playersName(view, view.roll.seatId) : undefined}
+              canRoll={Boolean(actions?.canRoll)} disabled={locked}
               onLanded={feedback.onLanded} onRoll={() => room.sendAction({ type: "roll" })} syncKey={room.syncKey} reducedMotion={reduceMotion} />
             {privateView && <PlayerActions key={view.phaseId} view={privateView} locked={locked} send={room.sendAction}
               mode={mode} choose={choose} marketOpen={popup.sheet === "market"} />}

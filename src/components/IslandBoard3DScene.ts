@@ -25,7 +25,8 @@ export interface PickTarget extends Position {
 export type BoardMark = Position & (
   | { kind: "number"; number: number }
   | { kind: "port"; ratio: number; resource: Resource | null }
-  | { kind: "seat"; seat: number; piece: "building" | "road" }
+  | { kind: "seat"; seat: number; piece: "building" }
+  | { kind: "seat"; seat: number; piece: "road"; normal: ScreenPoint }
   | { kind: "traveler" }
 );
 
@@ -56,6 +57,8 @@ const TILT = Math.PI * 0.3;
 const EYE = new THREE.Vector3(0, Math.sin(TILT), Math.cos(TILT));
 const SCREEN_UP = new THREE.Vector3(0, EYE.z, -EYE.y);
 const SEAT_COLORS = SEAT_STYLES.map(({ color }) => new THREE.Color(color));
+const UP = new THREE.Vector3(0, 1, 0);
+const BUILDING_SCALE = 1.27;
 
 export const probabilityDots = (number: number) => Math.max(0, 6 - Math.abs(number - 7));
 
@@ -79,6 +82,62 @@ function landName(tile: Tile) {
 
 function positionAbove(point: THREE.Vector3, dy: number) {
   return point.clone().add(new THREE.Vector3(0, dy, 0));
+}
+
+function createBeach(edges: Border[], vertices: Map<string, Junction>, tiles: Map<string, Land>) {
+  // Each coastal vertex has two incident shores. Offset their common corner
+  // along the angle bisector, so the same beach fits coves and headlands.
+  const corners = new Map<string, THREE.Vector3>();
+  for (const edge of edges) {
+    const tile = tiles.get(edge.tileIds[0])!;
+    const normal = edge.point.clone().sub(tile.point).setY(0).normalize();
+    for (const id of edge.ends) {
+      const other = corners.get(id);
+      if (other) {
+        other.add(normal);
+        other.divideScalar(other.dot(normal));
+      } else corners.set(id, normal.clone());
+    }
+  }
+  const strips = [
+    { width: 0, height: .083, color: "#ac8054", alpha: 1 },
+    { width: .086, height: .057, color: "#edc48b", alpha: 1 },
+    { width: .158, height: .018, color: "#e5c798", alpha: 1 },
+    { width: .162, height: .016, color: "#fbf7da", alpha: 1 },
+    { width: .182, height: .014, color: "#dcf5dd", alpha: 1 },
+    { width: .21, height: .005, color: "#32b9b4", alpha: .85 },
+    { width: .32, height: -.012, color: "#2194a5", alpha: .64 },
+    { width: .55, height: -.026, color: "#096782", alpha: 0 },
+  ].map(strip => ({ ...strip, rgb: new THREE.Color(strip.color) }));
+  const colors: number[] = [];
+  const positions: number[] = [];
+  const indices: number[] = [];
+  for (const { ends: [a, b] } of edges) {
+    const start = vertices.get(a)!.point;
+    const end = vertices.get(b)!.point;
+    for (let step = 0; step <= 12; step++) {
+      const t = step / 12;
+      const point = start.clone().lerp(end, t);
+      const direction = corners.get(a)!.clone().lerp(corners.get(b)!, t);
+      const swell = .032 * Math.sin(8 * point.x + 5 * point.z) + .016 * Math.sin(17 * point.x - 13 * point.z);
+      for (const [row, { width, height, rgb, alpha }] of strips.entries()) {
+        const i = positions.length / 3;
+        const offset = width + swell * Math.min(1, width * 6);
+        positions.push(point.x + direction.x * offset, height, point.z + direction.z * offset);
+        colors.push(rgb.r, rgb.g, rgb.b, alpha);
+        if (!step || !row) continue;
+        const previous = i - strips.length;
+        indices.push(previous - 1, previous, i, previous - 1, i, i - 1);
+      }
+    }
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute("color", new THREE.Float32BufferAttribute(colors, 4));
+  geometry.setIndex(indices);
+  return new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({
+    vertexColors: true, side: THREE.DoubleSide, toneMapped: false, transparent: true, forceSinglePass: true,
+  }));
 }
 
 export class IslandBoardView {
@@ -205,7 +264,7 @@ export function targetsAt(view: IslandBoardView, targets: PickTarget[], point: S
 
 export function createIslandBoardScene(map: IslandBoard3DProps["map"], models: IslandModels, anchors: TerrainAnchors) {
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color("#27534b");
+  scene.background = new THREE.Color("#0b6080");
   const batches: ModelInstances[] = [];
   const staticMarks: BoardMark[] = [];
   const placements = new Map<ModelName, Placement[]>();
@@ -240,8 +299,12 @@ export function createIslandBoardScene(map: IslandBoard3DProps["map"], models: I
     const grid = tileCorners({ ...tile, terrain: tile.terrain });
     const corners = grid.map((corner) => worldPoint(corner, pathY));
     const { token_center, robber_anchor } = anchors.terrains[tile.terrain];
-    const numberPoint = point.clone().add(new THREE.Vector3(...token_center));
-    const robberPoint = point.clone().add(new THREE.Vector3(...robber_anchor));
+    // Keep the windmill facing the camera and the tallest peaks clear of roads.
+    const turns = tile.terrain === "grain" || tile.terrain === "ore"
+      ? 0 : THREE.MathUtils.euclideanModulo(tile.q - tile.r + 1, 3) - 1;
+    const angle = turns * Math.PI / 3;
+    const numberPoint = point.clone().add(new THREE.Vector3(...token_center).applyAxisAngle(UP, angle));
+    const robberPoint = point.clone().add(new THREE.Vector3(...robber_anchor).applyAxisAngle(UP, angle));
     const land = { ...tile, terrain: tile.terrain, point, corners, numberPoint, robberPoint };
     tiles.set(tile.id, land);
 
@@ -262,7 +325,7 @@ export function createIslandBoardScene(map: IslandBoard3DProps["map"], models: I
       edges.set(edgeId, edge);
     }
     add("hex_base", worldPoint(tileCenter(tile), 0));
-    add(TERRAIN_MODELS[tile.terrain], point);
+    add(TERRAIN_MODELS[tile.terrain], point, angle);
     if (tile.number !== null) {
       add("number_token", numberPoint);
       staticMarks.push({
@@ -275,8 +338,10 @@ export function createIslandBoardScene(map: IslandBoard3DProps["map"], models: I
   if (!tiles.size) throw new Error("Island board has no land");
   for (const { point } of vertices.values()) fit.push(point, positionAbove(point, 0.48));
 
-  for (const edge of edges.values()) {
-    if (edge.tileIds.length !== 1) continue;
+  const coast = [...edges.values()].filter(edge => edge.tileIds.length === 1);
+  const beach = createBeach(coast, vertices, tiles);
+  scene.add(beach);
+  for (const edge of coast) {
     const tile = tiles.get(edge.tileIds[0])!;
     const outward = edge.point.clone().sub(tile.point);
     add("shore_edge", tile.point, -Math.atan2(outward.z, outward.x));
@@ -322,7 +387,7 @@ export function createIslandBoardScene(map: IslandBoard3DProps["map"], models: I
       texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
       texture.repeat.set(6, 6);
     }
-    object.material.color.set("#97b8aa");
+    object.material.color.set("#55b0ef");
   });
   scene.add(sea);
 
@@ -364,8 +429,8 @@ export function createIslandBoardScene(map: IslandBoard3DProps["map"], models: I
   const worldBounds = new THREE.Box3().setFromPoints(fit);
   const worldCenter = worldBounds.getCenter(new THREE.Vector3());
   const span = worldBounds.getSize(new THREE.Vector3()).length() / 2 + 1;
-  const sun = new THREE.DirectionalLight("#fff0db", 2.18);
-  sun.position.copy(worldCenter).add(new THREE.Vector3(-5, 10, 5));
+  const sun = new THREE.DirectionalLight("#fff1d9", 2.44);
+  sun.position.copy(worldCenter).add(new THREE.Vector3(-7, 10, 4));
   sun.target.position.copy(worldCenter);
   sun.castShadow = true;
   sun.shadow.camera.left = sun.shadow.camera.bottom = -span;
@@ -374,11 +439,11 @@ export function createIslandBoardScene(map: IslandBoard3DProps["map"], models: I
   sun.shadow.camera.far = 28;
   sun.shadow.camera.updateProjectionMatrix();
   sun.shadow.mapSize.set(1024, 1024);
-  sun.shadow.normalBias = 0.018;
+  sun.shadow.normalBias = 0.009;
   sun.shadow.bias = -0.0001;
   sun.shadow.radius = 2;
   sun.shadow.intensity = 0.7;
-  scene.add(new THREE.HemisphereLight("#fff5df", "#416759", 1.12), sun, sun.target);
+  scene.add(new THREE.HemisphereLight("#fff7ea", "#99b0c6", 1.23), sun, sun.target);
 
   let arrival: { batch: ModelInstances; index: number; placement: Placement; started: number; road: boolean } | undefined;
   function animatePiece(now: number) {
@@ -401,7 +466,7 @@ export function createIslandBoardScene(map: IslandBoard3DProps["map"], models: I
     for (const [id, { seat, kind }] of Object.entries(buildings)) {
       const junction = vertices.get(id);
       if (!junction || !SEAT_COLORS[seat]) continue;
-      const scale = 1.16;
+      const scale = BUILDING_SCALE;
       const list = kind === "settlement" ? villagePlacements : cityPlacements;
       list.push({ point: junction.point, color: SEAT_COLORS[seat], scale });
       if (id === arrivingId && piece) arrival = { batch: kind === "settlement" ? villages : cities,
@@ -418,7 +483,11 @@ export function createIslandBoardScene(map: IslandBoard3DProps["map"], models: I
       roadPlacements.push({ point: edge.point, color: SEAT_COLORS[seat], angle });
       if (id === arrivingId && piece) arrival = { batch: roads, index: roadPlacements.length - 1,
         placement: roadPlacements[roadPlacements.length - 1], started: piece.started, road: true };
-      marks.push({ key: `seat:${id}`, point: positionAbove(edge.point, 0.088), kind: "seat", seat, piece: "road", label: `第 ${seat + 1} 席的道路` });
+      // Keep the owner badge beside the roadway, away from its stone paving.
+      const normal = Math.abs(a.x - b.x) < .001
+        ? { x: 1, y: 0 } : { x: .42 * Math.sign((b.x - a.x) * (b.z - a.z)), y: -.91 };
+      marks.push({ key: `seat:${id}`, point: positionAbove(edge.point, .085), kind: "seat", seat, piece: "road",
+        normal, label: `第 ${seat + 1} 席的道路` });
     }
     villages.set(villagePlacements);
     cities.set(cityPlacements);
@@ -438,7 +507,7 @@ export function createIslandBoardScene(map: IslandBoard3DProps["map"], models: I
         if (!vertex) continue;
         const building = buildings[id];
         const point = building && SEAT_COLORS[building.seat]
-          ? positionAbove(vertex.point.clone().addScaledVector(seatAnchors[building.kind], 1.16), 0.065)
+          ? positionAbove(vertex.point.clone().addScaledVector(seatAnchors[building.kind], BUILDING_SCALE), 0.065)
           : positionAbove(vertex.point, 0.035);
         targets.push({ key: `pick:${id}`, kind: "vertex", id, point, points: [], label: `${describe(vertex.tileIds)}旁的路口` });
       }
@@ -468,6 +537,8 @@ export function createIslandBoardScene(map: IslandBoard3DProps["map"], models: I
 
   function dispose() {
     for (const batch of batches) batch.dispose();
+    beach.geometry.dispose();
+    beach.material.dispose();
     ropeGeometry.dispose();
     ropeMaterial.dispose();
     fasteners.dispose();

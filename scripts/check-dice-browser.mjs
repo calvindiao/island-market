@@ -186,6 +186,11 @@ try {
       return start.apply(this, args);
     };
   });
+  // Sensor samples, taps and the settle timer share one clock. A busy
+  // renderer must not turn the gap between two test commands into a throw.
+  const startTime = new Date("2026-01-01T12:00:00Z");
+  await phone.clock.install({ time: startTime });
+  await phone.clock.pauseAt(new Date(+startTime + 10_000));
   await phone.goto(url);
   const enable = phone.getByRole("button", { name: "摇手机投骰" });
   await enable.tap();
@@ -197,11 +202,11 @@ try {
     acceleration: { x, y: 0, z: 0 },
   })), x);
   await motion(12);
-  await phone.waitForTimeout(550);
+  await phone.clock.runFor(550);
   assert.equal(await phone.evaluate(() => window.submissions), 0, "one jolt must not throw");
   for (const x of [12, -12, 12, -12, 12, -12, 12]) {
     await motion(x);
-    await phone.waitForTimeout(100);
+    await phone.clock.runFor(100);
   }
   assert.equal(await phone.evaluate(() => window.submissions), 0, "still shaking");
   assert.ok(await phone.evaluate(() => window.hits) > 0, "rattle before settling, even with reduced motion");
@@ -210,13 +215,16 @@ try {
   for (const x of [-12, 12, -12]) await motion(x);
   assert.equal(await phone.evaluate(() => window.hits), hitsBeforeMute, "muted shaking must be silent");
   await enable.tap();
-  await phone.waitForTimeout(550);
+  await phone.clock.runFor(550);
   assert.equal(await phone.evaluate(() => window.submissions), 0, "disabling cancels the armed throw");
   await enable.tap();
   await phone.getByText("摇动手机，停稳投骰", { exact: true }).waitFor();
   for (const x of [12, -12, 12, 0]) await motion(x);
-  await phone.waitForFunction(() => window.submissions === 1);
-  await phone.waitForTimeout(550);
+  await phone.clock.runFor(299);
+  assert.equal(await phone.evaluate(() => window.submissions), 0, "the phone has not settled yet");
+  await phone.clock.runFor(1);
+  assert.equal(await phone.evaluate(() => window.submissions), 1, "roll at the settle threshold");
+  await phone.clock.runFor(550);
   assert.equal(await phone.evaluate(() => window.submissions), 1, "settling throws once");
   const reduced = await browser.newPage({ reducedMotion: "reduce" });
   const downloads = [];

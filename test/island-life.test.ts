@@ -7,6 +7,18 @@ import { createIslandLife } from "../src/components/IslandLife";
 import { ModelInstances, TERRAIN_MODELS } from "../src/components/IslandBoard3DModels";
 import { RESOURCES } from "../src/shared/model";
 import { HARVEST_MS } from "../src/shared/islandTiming";
+import { ROBBER_MOVE_MS, robberFlight } from "../src/components/RobberMove";
+
+test("the robber waits for the dice, jumps, rebounds on the target and settles once", () => {
+  const at = (t: number) => robberFlight(2000, 2000 + t * ROBBER_MOVE_MS);
+  assert.deepEqual(at(-1), { travel: 0, height: 0, landing: 0 });
+  assert.deepEqual(at(.375), { travel: .5, height: 1, landing: 0 });
+  assert.deepEqual(at(.75), { travel: 1, height: 0, landing: 0 });
+  assert.equal(at(.85).travel, 1);
+  assert.ok(at(.85).height > 0 && at(.85).height < .1);
+  assert.deepEqual(at(1), { travel: 1, height: 0, landing: 1 });
+  assert.deepEqual(at(10), at(1));
+});
 
 test("animated terrain follows its pivots and only harvests the paid copy of a tile", async () => {
   const scene = new Scene();

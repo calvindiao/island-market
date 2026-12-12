@@ -7,6 +7,7 @@ import { ModelInstances, TERRAIN_MODELS } from "./IslandBoard3DModels";
 import type { IslandModels, ModelName, Placement, TerrainAnchors } from "./IslandBoard3DModels";
 import type { IslandBoard3DProps } from "./IslandBoard3D";
 import { createIslandLife, type Plot } from "./IslandLife";
+import { robberFlight } from "./RobberMove";
 
 export type PickKind = "vertex" | "edge" | "tile";
 export interface ScreenPoint { x: number; y: number }
@@ -466,6 +467,35 @@ export function createIslandBoardScene(map: IslandBoard3DProps["map"], models: I
   const cities = makeBatch("city", vertices.size, true);
   const roads = makeBatch("road", edges.size, true);
   const traveler = makeBatch("traveler", 1, true);
+  const ripple = new THREE.Mesh(
+    new THREE.RingGeometry(.88, 1, 36).rotateX(-Math.PI / 2),
+    new THREE.MeshBasicMaterial({ color: "#fff5a3", toneMapped: false, transparent: true, depthWrite: false }),
+  );
+  ripple.visible = false;
+  scene.add(ripple);
+  let jump: { from: THREE.Vector3; to: THREE.Vector3; mark: THREE.Vector3; started: number } | undefined;
+  const foot = new THREE.Vector3();
+
+  function animateTraveler(now: number) {
+    if (!jump) return;
+    const { from, to, mark, started } = jump;
+    const { travel, height, landing } = robberFlight(started, now);
+    foot.lerpVectors(from, to, travel);
+    foot.y += height * 1.13;
+    const scale = 1 + height * .85;
+    traveler.setOne(0, { point: foot, scale, angle: Math.sign(to.x - from.x) * height * .72 });
+    mark.copy(foot);
+    mark.y += .36 * scale;
+    ripple.visible = landing > 0 && landing < 1;
+    if (ripple.visible) {
+      ripple.position.copy(to);
+      ripple.position.y += .014;
+      ripple.scale.setScalar(.18 + .42 * landing);
+      ripple.material.opacity = 1 - landing;
+    }
+    if (landing === 1) jump = undefined;
+    return { mark, height, wait: started - now };
+  }
   const seatAnchors = { settlement: anchor("village", "seat_badge"), city: anchor("city", "seat_badge") };
   // Pin each crest and its upgrade ring to the roof edge, leaving the
   // entrance and any road behind the building visible at every zoom.
@@ -505,7 +535,7 @@ export function createIslandBoardScene(map: IslandBoard3DProps["map"], models: I
     return remaining > 0;
   }
 
-  function setState({ buildings, roads: ownedRoads, robberTileId, choices, onPick, piece }: IslandBoard3DProps): BoardDisplay {
+  function setState({ buildings, roads: ownedRoads, robberTileId, robberMove, choices, onPick, piece }: IslandBoard3DProps): BoardDisplay {
     arrival = undefined;
     const arrivingId = piece && !matchMedia("(prefers-reduced-motion: reduce)").matches ? piece.id : undefined;
     const marks = [...staticMarks];
@@ -537,10 +567,17 @@ export function createIslandBoardScene(map: IslandBoard3DProps["map"], models: I
     cities.set(cityPlacements);
     roads.set(roadPlacements);
     const robber = tiles.get(robberTileId);
+    jump = undefined;
+    ripple.visible = false;
     traveler.set(robber ? [{ point: robber.robberPoint }] : []);
-    if (robber) marks.push({
-      key: "traveler", point: positionAbove(robber.robberPoint, 0.36), kind: "traveler", label: `盗贼位于${landName(robber)}`,
-    });
+    if (robber) {
+      const point = positionAbove(robber.robberPoint, .36);
+      marks.push({ key: "traveler", point, kind: "traveler", label: `盗贼位于${landName(robber)}` });
+      if (robberMove?.to === robberTileId && robberMove.from !== robberTileId) {
+        const from = tiles.get(robberMove.from)?.robberPoint;
+        if (from) jump = { from, to: robber.robberPoint, mark: point, started: robberMove.started };
+      }
+    }
 
     const targets: PickTarget[] = [];
     let outlineCount = 0;
@@ -593,13 +630,15 @@ export function createIslandBoardScene(map: IslandBoard3DProps["map"], models: I
     fastenerMaterial.dispose();
     tileOutlineGeometry.dispose();
     tileOutlineMaterial.dispose();
+    ripple.geometry.dispose();
+    ripple.material.dispose();
     sun.shadow.dispose();
     scene.clear();
   }
 
   const coastline = coast.flatMap(edge => [edge.point, vertices.get(edge.ends[0])!.point, vertices.get(edge.ends[1])!.point]);
   const ports = staticMarks.filter(mark => mark.kind === "port").map(mark => mark.point);
-  return { scene, view: new IslandBoardView(fit), fullView: new IslandBoardView(fit), coastline, ports, setState, animatePiece, animateIsland, dispose };
+  return { scene, view: new IslandBoardView(fit), fullView: new IslandBoardView(fit), coastline, ports, setState, animatePiece, animateTraveler, animateIsland, dispose };
 }
 
 export type IslandBoardScene = ReturnType<typeof createIslandBoardScene>;

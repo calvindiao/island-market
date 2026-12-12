@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { DiceMotion, faceNormals, type DiceFaces } from "../src/components/DiceMotion";
+import { DiceTrack } from "../src/client/DiceTrack";
 import { DICE_ROLL_MS } from "../src/shared/islandTiming";
 
 function swipe(direction: number, aspect = .46) {
@@ -35,6 +36,33 @@ test("reversing changes spin, resting the hand dissipates energy and never throw
   for (let t = 210; t < 15_000; t += 16) motion.advance(t);
   assert.equal(motion.phase, "held");
   assert.ok(motion.dice.every(({ spin }) => spin.length() < .001));
+});
+
+test("a landscape spectator follows the last flick and bounces at the same points across refresh rates", () => {
+  const phone = swipe(1.4);
+  const screen = new DiceMotion();
+  screen.resize(1.8);
+  const track = new DiceTrack();
+  track.push(phone.frame(80), 1080);
+  screen.watch(track);
+  phone.drag(120, 30, -70, -2, -1);
+  const launch = phone.release(140)!;
+  const faces: DiceFaces = [3, 4];
+  screen.playLaunch(1140, JSON.parse(JSON.stringify(launch)), faces);
+  const screenStart = 1140 + 65;
+  screen.advance(screenStart);
+  const check = () => phone.dice.forEach(({ p, q, v }, i) => {
+    assert.ok(p.distanceTo(screen.dice[i].p) < 1e-8);
+    assert.ok(v.distanceTo(screen.dice[i].v) < 1e-8);
+    assert.ok(Math.abs(q.dot(screen.dice[i].q)) > .999999);
+  });
+  check();
+  for (let elapsed = 0; elapsed < DICE_ROLL_MS; elapsed += 50) {
+    if (elapsed === 100) phone.resolve(140 + elapsed, faces);
+    for (const frame of [9, 17, 25, 34, 42, 50]) phone.advance(140 + elapsed + frame);
+    screen.advance(screenStart + elapsed + 50);
+    check();
+  }
 });
 
 test("server faces steer the existing flight without resetting position, velocity or rotation", () => {

@@ -1,4 +1,6 @@
 import { Quaternion, Vector3 } from "three";
+import type { DiceTrack } from "../client/DiceTrack";
+import type { DiceLaunch, DicePose, ShakeFrame } from "../shared/protocol";
 
 export type DiceFaces = [number, number];
 const up = new Vector3(0, 1, 0);
@@ -8,6 +10,13 @@ export const faceNormals = [
 ];
 const axis = new Vector3();
 const turn = new Quaternion();
+const ticksPerSecond = 120;
+
+function tray(aspect: number) {
+  const portrait = aspect < .86;
+  const halfHeight = portrait ? Math.max(2.38, 1.27 / aspect) : Math.max(1.8, 2.06 / aspect);
+  return { portrait, halfHeight, halfWidth: halfHeight * aspect };
+}
 
 function rotate(q: Quaternion, spin: Vector3, seconds: number) {
   const speed = spin.length();
@@ -38,15 +47,84 @@ export class DiceMotion {
   private time = 0;
   private energy = 0;
 
+  private aspect = 1;
+  private screen = 1;
+  private flightStart = 0;
+  private ticks = 0;
+  private correctionStart = 0;
+  private track?: DiceTrack;
+  private lastImpact = -1;
+  private pending?: { launch: DiceLaunch; faces: DiceFaces };
+
+  // Everyone uses the thrower's walls. Only the camera fits the local screen.
   resize(aspect: number) {
-    this.portrait = aspect < .86;
-    this.halfHeight = this.portrait ? Math.max(2.38, 1.27 / aspect) : Math.max(1.8, 2.06 / aspect);
-    this.limitX = this.halfHeight * aspect - .73;
-    this.limitZ = this.halfHeight * .81 - .62;
+    this.screen = aspect;
+    if (this.phase === "rest") this.setTray(Math.max(.3, Math.min(3, aspect)));
+    else this.halfHeight = Math.max((this.limitZ + .62) / .81, (this.limitX + .73) / aspect);
+  }
+
+  private setTray(aspect: number) {
+    this.aspect = aspect;
+    const { portrait, halfWidth, halfHeight } = tray(aspect);
+    this.portrait = portrait;
+    this.halfHeight = Math.max(halfHeight, halfWidth / this.screen);
+    this.limitX = halfWidth - .73;
+    this.limitZ = halfHeight * .81 - .62;
+  }
+
+  frame(t: number): ShakeFrame {
+    function pose({ p, q, impact }: ReturnType<typeof body>): DicePose {
+      return [p.x, Math.max(0, p.y), p.z, q.x, q.y, q.z, q.w, impact];
+    }
+    return { t, aspect: this.aspect, dice: [pose(this.dice[0]), pose(this.dice[1])] };
+  }
+
+  watch(track: DiceTrack) {
+    this.phase = "held";
+    this.track = track;
+    this.lastImpact = -1;
+  }
+
+  private sample(now: number) {
+    const sample = this.track?.sample(now);
+    if (!sample) return;
+    const { a, b, mix } = sample;
+    this.setTray(a.aspect);
+    this.dice.forEach(({ p, q, v }, i) => {
+      const start = a.dice[i], end = b.dice[i];
+      p.fromArray(start).lerp(axis.fromArray(end), mix);
+      q.fromArray(start, 3).normalize().slerp(turn.fromArray(end, 3).normalize(), mix);
+      v.fromArray(end).sub(axis.fromArray(start)).multiplyScalar(1000 / Math.max(1, b.t - a.t));
+      this.dice[i].impact = a.t > this.lastImpact ? start[7] : 0;
+    });
+    this.lastImpact = a.t;
+  }
+
+  playLaunch(now: number, launch: DiceLaunch, faces: DiceFaces) {
+    this.flightStart = this.track?.finish(launch, now) ?? now;
+    this.pending = { launch, faces };
+    this.phase = "landing";
+    this.advance(now);
+  }
+
+  private startReplay(launch: DiceLaunch, faces: DiceFaces) {
+    this.track = this.pending = undefined;
+    this.setTray(launch.aspect);
+    this.dice.forEach((die, i) => {
+      const pose = launch.dice[i];
+      die.p.fromArray(pose);
+      die.q.fromArray(pose, 3).normalize();
+      die.impact = pose[7];
+      die.v.fromArray(launch.velocity[i]);
+      die.spin.fromArray(launch.velocity[i], 3);
+    });
+    this.beginFlight(this.flightStart);
+    this.steer(faces);
   }
 
   reset() {
     this.phase = "rest";
+    this.track = this.pending = undefined;
     this.hand.setScalar(0);
     this.flick.setScalar(0);
     this.energy = 0;
@@ -81,8 +159,9 @@ export class DiceMotion {
   release(now: number) {
     if (this.phase !== "held") return;
     this.advance(now);
-    this.phase = "free";
-    this.time = 0;
+    // A timeout or a retried roll can arrive without a launch packet.
+    // Let go of the last sampled pose so the dice can still settle.
+    this.track = undefined;
     const strength = this.automatic ? .83 : this.energy;
     for (const { side, v, spin } of this.dice) {
       v.x = v.x * .48 + this.flick.x * 4.5 + side * .45;
@@ -94,6 +173,20 @@ export class DiceMotion {
       spin.y += side * (3 + strength * 4);
       spin.clampLength(0, 32);
     }
+    this.beginFlight(now);
+    const velocity = ({ v, spin }: typeof this.dice[number]): DiceLaunch["velocity"][0] =>
+      [v.x, v.y, v.z, spin.x, spin.y, spin.z];
+    return { ...this.frame(now), velocity: [velocity(this.dice[0]), velocity(this.dice[1])] } satisfies DiceLaunch;
+  }
+
+  private beginFlight(now: number) {
+    this.phase = "free";
+    this.flightStart = this.last = now;
+    this.time = this.ticks = 0;
+    for (const die of this.dice) {
+      die.start.copy(die.q);
+      die.duration = .69 + .22 * Math.min(1, die.spin.length() / 22);
+    }
   }
 
   // The server receipt never starts a second toss. Integrate the existing
@@ -103,30 +196,44 @@ export class DiceMotion {
     if (this.phase === "held") this.release(now);
     if (this.phase !== "free") return;
     this.advance(now);
+    this.steer(faces);
+  }
+
+  private steer(faces: DiceFaces) {
     this.phase = "landing";
-    this.dice.forEach((die, i) => {
-      const { q, start, spin, correction } = die;
-      die.duration = Math.max(.36, .69 + .22 * Math.min(1, spin.length() / 22) - this.time);
-      start.copy(q);
-      const end = q.clone();
-      rotate(end, spin, die.duration / 3);
-      const normal = axis.copy(faceNormals[faces[i] - 1]).applyQuaternion(end);
-      correction.setFromUnitVectors(normal, up);
+    // Leave the first part of the flight independent of network latency. A
+    // late result still eases onto the same heading without snapping back.
+    this.correctionStart = Math.max(.18, this.time);
+    this.dice.forEach(({ start, spin, duration, correction }, i) => {
+      const end = start.clone();
+      rotate(end, spin, duration / 3);
+      correction.setFromUnitVectors(axis.copy(faceNormals[faces[i] - 1]).applyQuaternion(end), up);
     });
-    this.time = 0;
   }
 
   advance(now: number) {
-    if (this.phase === "rest" || now <= this.last) return;
-    // Substep contacts independently of frame rate. A backgrounded page is
-    // reset by the caller, so never replay seconds of missed collisions.
+    if (this.phase === "rest") return;
+    if (this.pending && now >= this.flightStart) this.startReplay(this.pending.launch, this.pending.faces);
+    if (this.track) return this.sample(now);
+    if (now <= this.last) return;
+    if (this.phase !== "held") {
+      // Never split the last physics tick at a screen refresh or receipt.
+      // Even a 30 Hz viewer must hit each wall on the same tick as a 120 Hz phone.
+      const target = Math.floor((now - this.flightStart) * ticksPerSecond / 1000);
+      while (this.ticks < target) {
+        this.time = ++this.ticks / ticksPerSecond;
+        this.fly(1 / ticksPerSecond);
+        this.collide();
+      }
+      this.last = now;
+      return;
+    }
     let remaining = Math.min(1.2, (now - this.last) / 1000);
     this.last = now;
     while (remaining > 0) {
-      const dt = Math.min(1 / 120, remaining);
+      const dt = Math.min(1 / ticksPerSecond, remaining);
       this.time += dt;
-      if (this.phase === "held") this.follow(dt);
-      else this.fly(dt);
+      this.follow(dt);
       this.collide();
       remaining -= dt;
     }
@@ -171,15 +278,12 @@ export class DiceMotion {
       const drag = Math.exp(-dt * 1.95);
       v.x *= drag;
       v.z *= drag;
-      if (this.phase === "free") {
-        // Keep tumbling while awaiting the network, without another lift.
-        rotate(q, spin, dt);
-        if (spin.lengthSq() > 32) spin.multiplyScalar(Math.exp(-dt * 2));
-      } else {
-        const t = Math.min(1, this.time / duration);
-        q.copy(die.start);
-        rotate(q, spin, duration * (1 - (1 - t) ** 3) / 3);
-        q.premultiply(turn.identity().slerp(die.correction, t * t * (3 - 2 * t)));
+      const t = Math.min(1, this.time / duration);
+      q.copy(die.start);
+      rotate(q, spin, duration * (1 - (1 - t) ** 3) / 3);
+      if (this.phase === "landing" && this.time > this.correctionStart) {
+        const blend = Math.min(1, (this.time - this.correctionStart) / Math.max(.28, duration - this.correctionStart));
+        q.premultiply(turn.identity().slerp(die.correction, blend * blend * (3 - 2 * blend)));
       }
     }
   }

@@ -5,6 +5,7 @@ import { countCards, emptyCounts, RESOURCES } from "../src/shared/model";
 import type { Bundle, DevelopmentKind, SeatId } from "../src/shared/model";
 import type { Action, ErrorCode } from "../src/shared/protocol";
 import { projectView } from "../src/game/projection";
+import { dealCards } from "../src/components/dealCards";
 import { applyCommand, availableActions, createSnapshot, joinSnapshot, longestRoad } from "../src/game/rules";
 import type { RuleInput, Snapshot } from "../src/game/rules";
 import templates from "../island-maps.json" with { type: "json" };
@@ -115,6 +116,22 @@ test("illegal actor, premature start, wrong phase and invalid adjacency preserve
   refuse(next, 1, { type: "place-settlement", vertexId: neighbor }, "invalid-location");
 });
 
+test("only the second village deals the actual opening cards, once per productive tile", () => {
+  const map = FOUR_SEAT_MAPS[0];
+  let state = send(lobby(map), 0, { type: "start" });
+  const placements = templates.maps.find(({ id }) => id === map.id)!.checks.openingExample;
+  for (const [i, { vertexId, roadEdgeId }] of placements.entries()) {
+    const actor = state.actor!;
+    const next = send(state, actor, { type: "place-settlement", vertexId });
+    const cards = dealCards(map, projectView(state, actor, 0), projectView(next, actor, 0));
+    assert.deepEqual(cards, dealCards(map, projectView(state, null, 0), projectView(next, null, 0)));
+    assert.equal(cards.length, i < 4 ? 0 : countCards(next.seats[actor].hand));
+    assert.ok(cards.every(card => card.seat === actor && card.count === 1));
+    state = send(next, actor, { type: "place-road", edgeId: roadEdgeId });
+    assert.deepEqual(dealCards(map, projectView(next, actor, 0), projectView(state, actor, 0)), []);
+  }
+});
+
 test("production respects city yield, robber blocking and both forms of shortage", () => {
   let state = opening();
   state.buildings = {};
@@ -125,7 +142,14 @@ test("production respects city yield, robber blocking and both forms of shortage
   const die = Math.max(1, producing.number! - 6);
   const roll = input([die - 1, producing.number! - die - 1]);
   const before = state.seats[0].hand.grain;
+  function checkDeal(next: Snapshot, count: number) {
+    for (const seat of [0, 1, null] as const) {
+      const cards = dealCards(state.map, projectView(state, seat, 0), projectView(next, seat, 0));
+      assert.deepEqual(cards, count ? [{ tileId: producing.id, resource: "grain", seat: 0, count }] : []);
+    }
+  }
   const produced = send(state, 0, { type: "roll" }, roll);
+  checkDeal(produced, 3);
   assert.equal(produced.seats[0].hand.grain - before, 3);
   assert.deepEqual(produced.roll?.production?.tiles, [producing.id]);
   verifySupply(produced);
@@ -134,19 +158,40 @@ test("production respects city yield, robber blocking and both forms of shortage
   const blocked = send(state, 0, { type: "roll" }, input([die - 1, producing.number! - die - 1]));
   assert.equal(blocked.seats[0].hand.grain, before);
   assert.deepEqual(blocked.roll?.production?.tiles, []);
+  checkDeal(blocked, 0);
   state.robberTileId = state.map.robberStartTileId;
   give(state, 3, { grain: state.bank.grain - 1 });
   const short = send(state, 0, { type: "roll" }, input([die - 1, producing.number! - die - 1]));
   assert.equal(short.seats[0].hand.grain - before, 1);
   assert.deepEqual(short.roll?.production?.tiles, [producing.id]);
   assert.equal(short.bank.grain, 0);
+  checkDeal(short, 1);
   state.buildings[c] = { seat: 1, kind: "settlement" };
   const shared = send(state, 0, { type: "roll" }, input([die - 1, producing.number! - die - 1]));
   assert.equal(shared.seats[0].hand.grain, before);
   assert.equal(shared.seats[1].hand.grain, state.seats[1].hand.grain);
   assert.equal(shared.bank.grain, 1);
   assert.deepEqual(shared.roll?.production?.tiles, []);
+  checkDeal(shared, 0);
   verifySupply(shared);
+});
+
+test("a partial city payout cannot hide a different resource from the same roll", () => {
+  const state = opening();
+  const board = geometry(state.map);
+  const [field, forest] = board.producing.get(6)!;
+  assert.equal(field.terrain, "grain");
+  assert.equal(forest.terrain, "wood");
+  state.buildings = {
+    [board.tileVertices.get(field.id)![0]]: { seat: 0, kind: "city" },
+    [board.tileVertices.get(forest.id)![0]]: { seat: 0, kind: "settlement" },
+  };
+  give(state, 3, { grain: state.bank.grain - 1 });
+  const next = send(state, 0, { type: "roll" }, input([2, 2]));
+  for (const seat of [0, 1, null] as const) {
+    const cards = dealCards(state.map, projectView(state, seat, 0), projectView(next, seat, 0));
+    assert.deepEqual(cards.map(card => [card.resource, card.count]), [["grain", 1], ["wood", 1]]);
+  }
 });
 
 test("seven freezes separate discard requests and robber theft is private to both parties", () => {

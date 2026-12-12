@@ -1,21 +1,8 @@
 import { DiceHeading } from "./DiceHeading";
 import { Component, lazy, Suspense, useEffect, useRef } from "react";
 import type { ComponentType, ReactNode } from "react";
-import type { Roll } from "../shared/model";
+import type { IslandDiceProps as DiceProps } from "./IslandDice";
 
-interface DiceProps {
-  roll: Roll | null;
-  roller?: string;
-  shortcut?: HTMLButtonElement | null;
-  shakingPlayer?: string;
-  onShake?: (active: boolean) => void;
-  canRoll: boolean;
-  onRoll: () => void;
-  reducedMotion?: boolean;
-  disabled?: boolean;
-  syncKey: number;
-  onLanded?: (id: string) => void;
-}
 interface DiceModule {
   default?: ComponentType<DiceProps>;
   IslandDice?: ComponentType<DiceProps>;

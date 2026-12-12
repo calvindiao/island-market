@@ -20,6 +20,7 @@ export interface IslandBoard3DProps {
   };
   toolbar?: ReactNode;
   piece?: import("./useTableFeedback").PieceArrival;
+  robberMove?: import("./RobberMove").RobberMove;
   producing?: string[];
   productionStart?: number;
   buildings: Readonly<Record<string, { seat: number; kind: "settlement" | "city" }>>;
@@ -209,7 +210,8 @@ export default function IslandBoard3D(props: IslandBoard3DProps) {
             sceneDirty = true;
           }
           host.style.transform = layer.current.style.transform = view.canvasTransform;
-          const moving = current.board.animatePiece(now);
+          const traveler = current.board.animateTraveler(motion.matches ? Infinity : now);
+          const moving = current.board.animatePiece(now) || (!!traveler && traveler.wait <= 0);
           // Leave the GPU to the full-screen dice while they cover the island.
           const covered = !!document.querySelector(".table-throw");
           const animate = !motion.matches && !detailTimer && !covered;
@@ -219,7 +221,7 @@ export default function IslandBoard3D(props: IslandBoard3DProps) {
             const life = current.board.animateIsland(motion.matches ? 0 : now,
               motion.matches ? undefined : productionStart, producing);
             harvesting = life.harvesting;
-            if (life.changed || (harvesting && now - lastShadow > 100)) {
+            if (traveler || life.changed || (harvesting && now - lastShadow > 100)) {
               renderer.shadowMap.needsUpdate = true;
               lastShadow = now;
             }
@@ -229,11 +231,22 @@ export default function IslandBoard3D(props: IslandBoard3DProps) {
           if (moving) draw();
           else if (!motion.matches && !detailTimer) {
             // Water and grazing need fewer frames than the short harvest sequences.
-            animationTimer = window.setTimeout(draw, covered ? 250 : harvesting ? 24 : 65);
+            const delay = covered ? 250 : harvesting ? 24 : 65;
+            animationTimer = window.setTimeout(draw, traveler ? Math.min(delay, traveler.wait) : delay);
           }
           if (overlaysDirty) {
             projectOverlays(current, layer.current);
             overlaysDirty = false;
+          }
+          if (traveler) {
+            const mark = layer.current.querySelector<HTMLElement>('[data-island-position="traveler"]');
+            const { x, y } = fullView.project(traveler.mark);
+            if (mark) mark.style.transform = `translate(${x}px, ${y}px) translate(-50%, -50%) scale(var(--island-overlay-scale))`;
+            // The HTML badges sit above the canvas. Let the airborne model pass in front of them.
+            const r = fullView.scale * .44 * traveler.height;
+            layer.current.style.maskImage = r ? `radial-gradient(circle ${r}px at ${x}px ${y}px, transparent 58%, black)` : "";
+          } else if (layer.current.style.maskImage) {
+            layer.current.style.maskImage = "";
           }
         } catch {
           failed();
@@ -334,7 +347,7 @@ export default function IslandBoard3D(props: IslandBoard3DProps) {
   useLayoutEffect(() => {
     runtime.current?.update(latest.current);
     setAlternatives(null);
-  }, [buildings, roads, robberTileId, props.piece, choices?.vertices, choices?.edges, choices?.tiles, canPick]);
+  }, [buildings, roads, robberTileId, props.robberMove, props.piece, choices?.vertices, choices?.edges, choices?.tiles, canPick]);
 
   useLayoutEffect(() => { runtime.current?.refreshOverlays(); }, [display, alternatives]);
   useLayoutEffect(() => { runtime.current?.draw(); }, [props.productionStart]);

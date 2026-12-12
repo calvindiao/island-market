@@ -1,9 +1,10 @@
-import { Component, lazy, Suspense, useCallback, useId, useMemo, useRef, useState } from "react";
+import { Component, lazy, Suspense, useCallback, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ComponentType, KeyboardEvent, PointerEvent, ReactNode } from "react";
 import "./IslandBoard.css";
 import { BoardResetButton } from "./BoardResetButton";
 import { HousePiece, SeatEmblem } from "./SeatEmblem";
 import { HarvestSvg } from "./HarvestSvg";
+import { robberFlight, type RobberMove } from "./RobberMove";
 import { useBoardCamera } from "./IslandBoardCamera";
 import type { PieceArrival } from "./useTableFeedback";
 import { geometry, screenPoint, tileCenter, tileCorners } from "../shared/maps";
@@ -20,6 +21,7 @@ export interface BoardChoices {
 
 interface BoardProps {
   piece?: PieceArrival;
+  robberMove?: RobberMove;
   producing?: string[];
   productionStart?: number;
   map: IslandMap;
@@ -127,9 +129,65 @@ export function IslandBoard(props: BoardProps & { highlightNumber?: number; allo
   </div>;
 }
 
-function IslandBoardSvg({ map, buildings, roads, robberTileId, choices, onPick, piece, producing, productionStart, highlightNumber, modeToggle, showZoom = true }:
+function robberAnchor(tile: Tile): GridPoint {
+  const [x, y] = screenPoint(tileCenter(tile));
+  return tile.number === null ? [x + .275, y + .235] : [x + .538, y - .16];
+}
+
+function RobberToken({ board, tile, move }: { board: Geometry; tile: Tile; move?: RobberMove }) {
+  const body = useRef<SVGGElement>(null);
+  const shadow = useRef<SVGEllipseElement>(null);
+  const ring = useRef<SVGCircleElement>(null);
+  const [x, y] = robberAnchor(tile);
+  useLayoutEffect(() => {
+    if (!move || move.to !== tile.id || move.from === move.to) return;
+    const source = board.tiles.get(move.from);
+    if (!source) return;
+    const { started } = move;
+    const [sx, sy] = robberAnchor(source);
+    const reduced = matchMedia("(prefers-reduced-motion: reduce)");
+    const figure = body.current!, footprint = shadow.current!, ripple = ring.current!;
+    let frame = 0;
+    let timer = 0;
+    function draw(now: number) {
+      const { travel, height, landing } = robberFlight(started, now);
+      if (landing === 1 || reduced.matches) return settle();
+      const dx = (sx - x) * (1 - travel), dy = (sy - y) * (1 - travel);
+      figure.setAttribute("transform", `translate(${dx} ${dy - .82 * height}) rotate(${Math.sign(x - sx) * 18 * height}) scale(${1 + .36 * height})`);
+      footprint.setAttribute("transform", `translate(${dx} ${dy}) scale(1 ${1 - .59 * height})`);
+      footprint.style.opacity = String(.55 - .36 * height);
+      if (landing) {
+        ripple.setAttribute("r", String(.29 + .27 * landing));
+        ripple.style.opacity = String(1 - landing);
+      }
+      if (now < started) timer = window.setTimeout(() => draw(performance.now()), started - now);
+      else frame = requestAnimationFrame(draw);
+    }
+    function settle() {
+      clearTimeout(timer);
+      cancelAnimationFrame(frame);
+      figure.removeAttribute("transform");
+      footprint.removeAttribute("transform");
+      footprint.style.removeProperty("opacity");
+      ripple.style.removeProperty("opacity");
+    }
+    draw(performance.now());
+    return settle;
+  }, [board, tile.id, x, y, move]);
+  return <g transform={`translate(${x} ${y})`} pointerEvents="none" aria-hidden="true">
+    <ellipse ref={shadow} cy=".03" rx=".273" ry=".273" fill="#332419" opacity=".55" />
+    <circle ref={ring} r=".29" stroke="#fff5a3" strokeWidth=".055" fill="none" opacity="0" />
+    <g ref={body} className="traveler-piece">
+      <circle r=".26" fill="#fff9e8" stroke="#183f50" strokeWidth=".032" />
+      <image href={`${SVG_ROOT}/board/traveler.svg`} width="24" height="24" transform="translate(-.27 -.275) scale(.0225)" />
+    </g>
+  </g>;
+}
+
+function IslandBoardSvg({ map, buildings, roads, robberTileId, robberMove, choices, onPick, piece, producing, productionStart, highlightNumber, modeToggle, showZoom = true }:
   BoardProps & { highlightNumber?: number; modeToggle?: ReactNode; showZoom?: boolean }) {
   const board = geometry(map);
+  const robber = board.tiles.get(robberTileId);
   const water = useId();
   const coast = useMemo(() => [...board.edges.values()]
     .filter(({ tiles }) => tiles.length === 1)
@@ -271,13 +329,6 @@ function IslandBoardSvg({ map, buildings, roads, robberTileId, choices, onPick, 
             ))}
           </g>}
           {tileOptions.size > 0 && !pickable && <polygon points={polygon} fill="#123951" opacity=".4" pointerEvents="none" />}
-          {isRobber && <g pointerEvents="none"
-            transform={number === null ? `translate(${cx + .275} ${cy + .235})` : `translate(${cx + .538} ${cy - .16})`}>
-            <circle cy=".03" r=".273" fill="#583d26" opacity=".55" />
-            <circle r=".26" fill="#fff9e8" stroke="#183f50" strokeWidth=".032" />
-            <image href={`${SVG_ROOT}/board/traveler.svg`} width="24" height="24"
-              transform="translate(-.27 -.275) scale(.0225)" />
-          </g>}
           {pickable && <polygon className="tile-choice-outline" points={polygon} fill="transparent" stroke="#ffe577" strokeWidth=".065" />}
         </g>;
       })}
@@ -361,6 +412,7 @@ function IslandBoardSvg({ map, buildings, roads, robberTileId, choices, onPick, 
           </>}
         </g>;
       })}
+      {robber && <RobberToken board={board} tile={robber} move={robberMove} />}
       {nearSpots.map((id, index) => {
         const edge = board.edges.get(id);
         const [cx, cy] = edge ? average(pointFor(edge.vertices[0]), pointFor(edge.vertices[1])) : pointFor(id);

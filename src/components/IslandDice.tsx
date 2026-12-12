@@ -1,3 +1,5 @@
+import type { DiceLaunch, ShakeFrame } from "../shared/protocol";
+import type { DiceTrack } from "../client/DiceTrack";
 import { DiceHeading } from "./DiceHeading";
 import { useLayoutEffect, useEffect, useRef, useState, useEffectEvent } from "react";
 import { DiceMotion, type DiceFaces } from "./DiceMotion";
@@ -14,10 +16,12 @@ export interface IslandDiceProps {
   roller?: string;
   shortcut?: HTMLButtonElement | null;
   shakingPlayer?: string;
-  onShake?: (active: boolean) => void;
+  onShake?: (active: boolean, frame?: ShakeFrame) => void;
+  shakeTrack?: DiceTrack;
+  launch?: DiceLaunch;
   canRoll: boolean;
   onLanded?: (id: string) => void;
-  onRoll: () => void | Promise<unknown>;
+  onRoll: (launch?: DiceLaunch) => void | Promise<unknown>;
   reducedMotion?: boolean;
   disabled?: boolean;
   /** Changes on an authoritative reconnect snapshot. These faces are shown silently. */
@@ -32,7 +36,7 @@ function remember(key: string, enabled: boolean) {
 }
 
 const restFaces: DiceFaces = [1, 1];
-export function IslandDice({ roll, roller, canRoll, onRoll, onLanded, shortcut, shakingPlayer, onShake, disabled = false, reducedMotion = false, syncKey = 0 }: IslandDiceProps) {
+export function IslandDice({ roll, roller, canRoll, onRoll, onLanded, shortcut, shakingPlayer, onShake, shakeTrack, launch, disabled = false, reducedMotion = false, syncKey = 0 }: IslandDiceProps) {
   const [preferFlat, setPreferFlat] = useState(() => remembered("flat"));
   const [muted, setMuted] = useState(() => remembered("muted"));
   const [systemReduced, setSystemReduced] = useState(() => window.matchMedia("(prefers-reduced-motion: reduce)").matches);
@@ -81,8 +85,7 @@ export function IslandDice({ roll, roller, canRoll, onRoll, onLanded, shortcut, 
     const prior = lastSwing.current;
     if (force > .2 && (simpleMotion || prior.x * vx + prior.y * vy <= 0)) rattle(force);
     lastSwing.current = { x: vx, y: vy };
-    if (simpleMotion) return;
-    if (!useCanvas) {
+    if (!simpleMotion && !useCanvas) {
       pad.current?.style.setProperty("--dice-x", Math.max(-35, Math.min(35, dx)) + "px");
       pad.current?.style.setProperty("--dice-y", Math.max(-23, Math.min(23, dy)) + "px");
     }
@@ -105,12 +108,24 @@ export function IslandDice({ roll, roller, canRoll, onRoll, onLanded, shortcut, 
   useEffect(() => { if (!shakingPlayer) setDismissed(false); }, [shakingPlayer]);
   const liveShake = !background && !phase && !coasting && (winding || (!!shakingPlayer && !dismissed));
   const displayPhase = phase ?? (coasting ? "rolling" : liveShake && !simpleMotion ? "shaking" : null);
-  const broadcast = useEffectEvent((active: boolean) => onShake?.(active));
+  const broadcast = useEffectEvent((active: boolean) => {
+    if (!active) return onShake?.(false);
+    if (released.current || document.hidden) return;
+    const now = performance.now();
+    grab(now);
+    motion.advance(now);
+    const packet = motion.frame(now);
+    // Keep the live stream compact. The release keeps full precision.
+    for (const pose of packet.dice) {
+      for (let i = 0; i < pose.length; i++) pose[i] = Math.round(pose[i] * 10000) / 10000;
+    }
+    onShake?.(true, packet);
+  });
   useEffect(() => {
     if (!winding) return;
     released.current = false;
     broadcast(true);
-    const pulse = window.setInterval(() => broadcast(true), 1000);
+    const pulse = window.setInterval(() => broadcast(true), 50);
     return () => {
       window.clearInterval(pulse);
       if (!released.current) broadcast(false);
@@ -218,8 +233,11 @@ export function IslandDice({ roll, roller, canRoll, onRoll, onLanded, shortcut, 
     // A tap, keyboard roll or remote result can arrive without a prior grip.
     if (motion.phase !== "free") released.current = false;
     if (motion.phase === "landing") motion.reset();
-    motion.grab(now, priorFaces, true);
-    motion.resolve(now, faces);
+    if (launch && motion.phase !== "free") motion.playLaunch(now, launch, faces);
+    else {
+      motion.grab(now, priorFaces, true);
+      motion.resolve(now, faces);
+    }
     setPhase("rolling");
     timers.current = [
       window.setTimeout(() => setPhase("landed"), DICE_ROLL_MS),
@@ -243,7 +261,10 @@ export function IslandDice({ roll, roller, canRoll, onRoll, onLanded, shortcut, 
       dice?.settle(currentFaces.current);
       return;
     }
-    if (displayPhase === "shaking" && motion.phase === "rest") grab(performance.now(), !!shakingPlayer);
+    if (displayPhase === "shaking" && motion.phase !== "landing") {
+      if (shakeTrack) motion.watch(shakeTrack);
+      else if (motion.phase === "rest") grab(performance.now(), !!shakingPlayer);
+    }
     let frame = 0;
     function draw(now: number) {
       motion.resize(window.innerWidth / window.innerHeight);
@@ -266,16 +287,14 @@ export function IslandDice({ roll, roller, canRoll, onRoll, onLanded, shortcut, 
     }
     draw(performance.now());
     return () => cancelAnimationFrame(frame);
-  }, [displayPhase, ready, syncKey, simpleMotion, motion]);
+  }, [displayPhase, ready, syncKey, simpleMotion, motion, shakeTrack]);
 
   function submit(armed = false) {
     if (!active || pending.current || document.hidden) return;
     released.current = true;
-    if (!simpleMotion) {
-      const now = performance.now();
-      grab(now, !armed);
-      motion.release(now);
-    }
+    const now = performance.now();
+    grab(now, !armed);
+    const flight = motion.release(now);
     setCoasting(!simpleMotion);
     if (!muteRef.current) sound.current?.unlock();
     pending.current = true;
@@ -283,7 +302,7 @@ export function IslandDice({ roll, roller, canRoll, onRoll, onLanded, shortcut, 
     // A lost connection can postpone a receipt. The room still validates the phase and deduplicates its command.
     waitTimer.current = window.setTimeout(clearWait, 4500);
     try {
-      const reply = onRoll();
+      const reply = onRoll(flight);
       if (reply) void Promise.resolve(reply).catch(clearWait);
     } catch { clearWait(); }
   }

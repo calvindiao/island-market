@@ -54,14 +54,35 @@ export type NumberCoveCommand = Omit<Command, "action"> & { action: NumberCoveAc
 const platformCommandSchema = commandSchema.extend({ action: platformActionSchema });
 export type PlatformCommand = z.infer<typeof platformCommandSchema>;
 
+// Only the rendered dice travel over the socket, never device readings or pointer coordinates.
+const coordinate = z.number().min(-8).max(8);
+const unit = z.number().min(-1).max(1);
+const diePose = z.tuple([
+  coordinate, z.number().min(0).max(3), coordinate, unit, unit, unit, unit, z.number().min(0).max(1),
+]).refine(([, , , x, y, z, w]) => Math.abs(Math.hypot(x, y, z, w) - 1) < .01);
+const shakeFrame = z.strictObject({
+  t: z.number().min(0).max(Number.MAX_SAFE_INTEGER),
+  aspect: z.number().min(.3).max(3),
+  dice: z.tuple([diePose, diePose]),
+});
+const speed = z.number().min(-64).max(64);
+const velocity = z.tuple([speed, speed, speed, speed, speed, speed]);
+const diceLaunch = shakeFrame.extend({ velocity: z.tuple([velocity, velocity]) });
+export type DicePose = z.infer<typeof diePose>;
+export type ShakeFrame = z.infer<typeof shakeFrame>;
+export type DiceLaunch = z.infer<typeof diceLaunch>;
+
 export const clientMessageSchema = z.discriminatedUnion("type", [
   z.strictObject({
     type: z.literal("hello"), gameId: id.optional(), seenVersion: version.optional(), tabId: id,
     pendingIds: z.array(id).max(24), takeControl: z.boolean().optional(),
   }),
   z.strictObject({ type: z.literal("seen"), version }),
-  z.strictObject({ type: z.literal("shake"), gameId: id, phaseId: version, active: z.boolean() }),
-  platformCommandSchema,
+  z.strictObject({
+    type: z.literal("shake"), gameId: id, phaseId: version, active: z.boolean(), frame: shakeFrame.optional(),
+  }).refine(message => message.active || !message.frame),
+  platformCommandSchema.extend({ launch: diceLaunch.optional() })
+    .refine(message => !message.launch || message.action.type === "roll"),
 ]);
 export type ClientMessage = z.infer<typeof clientMessageSchema>;
 
@@ -90,8 +111,8 @@ export interface Control {
   generation: number;
 }
 export type ServerMessage =
-  | { type: "sync"; view: PlatformView; control: Control; receipts: Receipt[]; supportsShake?: boolean }
-  | { type: "snapshot"; view: PlatformView }
+  | { type: "sync"; view: PlatformView; control: Control; receipts: Receipt[]; supportsShake?: boolean; supportsDiceMotion?: boolean }
+  | { type: "snapshot"; view: PlatformView; launch?: DiceLaunch }
   | (Extract<ClientMessage, { type: "shake" }> & { seatId: SeatId })
   | { type: "receipt"; receipt: Receipt }
   | { type: "control"; control: Control }

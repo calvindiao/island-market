@@ -49,9 +49,11 @@ On phones, the bottom bar takes you to the board, hand or market. Its last butto
 
 To open, tap a highlighted circle on the board to place a village, then tap a highlighted edge to build a road. If your tap lands between sites, choose the matching number on the board. You can also use Tab to focus a site and Enter to select it.
 
-Tap the dice tray or the **掷骰子** button to roll immediately. Hold either one and move your finger or mouse to keep shaking. Flick and release to carry your momentum into the throw. A gentle release gives a shorter bounce. Press Escape to cancel a drag. The other seats and the shared screen can see the shake. The server determines the result only on release. Reduced motion skips the animation.
+Tap the dice tray or the **掷骰子** button to roll immediately. Hold either one and move your finger or mouse to keep shaking. Flick and release to carry your momentum into the throw. A gentle release gives a shorter bounce. Press Escape to cancel a drag. Other players and the shared screen see the same movements, spin and bounces with a slight network delay. The server determines the result on release. Reduced motion skips the animation.
 
 Switch the board to **3D** to see sheep grazing, windmills turning and waves washing ashore. After a roll, watch the tiles that paid out. A lamb hops into the pasture, a tree falls, wheat is bundled, crystals break loose or bricks stack up. The 2D board shows lighter animations. With reduced motion enabled, both boards highlight the producing tiles.
+
+On both boards, resource cards fly from the tiles to each recipient when you place your second village or a roll pays out. You see the faces of your own cards. Everyone else sees card backs and counts. The robber jumps to the chosen tile, then a face-down card moves between players if someone steals.
 
 Turn on **音乐** for a synthesized melody, waves and a distant buoy bell. The dice tray has its own sound switch.
 

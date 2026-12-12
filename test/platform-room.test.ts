@@ -10,7 +10,10 @@ import type { Miniflare } from "miniflare";
 import type { Snapshot } from "../src/game/rules";
 import { mapsForSeats } from "../src/shared/maps";
 import type { NumberCoveView } from "../src/shared/numberCove";
-import type { ClientMessage, JoinedSession, PlatformAction, PlatformCommand, PlatformView, Receipt, ServerMessage } from "../src/shared/protocol";
+import { clientMessageSchema, commandSchema } from "../src/shared/protocol";
+import type {
+  ClientMessage, DiceLaunch, JoinedSession, PlatformAction, PlatformCommand, PlatformView, Receipt, ServerMessage, ShakeFrame,
+} from "../src/shared/protocol";
 
 const require = createRequire(import.meta.url);
 const fromWrangler = createRequire(require.resolve("wrangler/package.json"));
@@ -129,7 +132,7 @@ class Peer {
   at(version: number): Promise<PlatformView> {
     return until(() => this.view && this.view.version >= version ? this.view : undefined, `view at version ${version}`);
   }
-  async command(command: PlatformCommand): Promise<Receipt> {
+  async command(command: Extract<ClientMessage, { type: "command" }>): Promise<Receipt> {
     const from = this.frames.length;
     this.send(command);
     return until(() => this.frames.slice(from).find((frame): frame is ReceiptFrame =>
@@ -273,7 +276,33 @@ test("8 real seats play three guessing rounds through recovery, hibernation, and
   }
 });
 
-test("only the active roller can signal shaking, without persisting or replaying a roll", async () => {
+const firstFrame: ShakeFrame = {
+  t: 125.4, aspect: .46,
+  dice: [[.4, .22, -.78, 0, 0, 0, 1, .45], [-.36, .12, .75, .8, 0, .6, 0, 0]],
+};
+const launch: DiceLaunch = {
+  ...firstFrame, t: 240.5, velocity: [[-4, 5, 1, 8, -2, 7], [-5, 4, -1, 12, 4, 9]],
+};
+
+test("bounded dice motion is only accepted as a visual supplement to an active shake or roll", () => {
+  const pulse = { type: "shake", gameId: "test", phaseId: 1, active: true };
+  const command = { type: "command", id: "id", gameId: "test", phaseId: 1, action: { type: "roll" }, launch };
+  assert(clientMessageSchema.safeParse(command).success);
+  assert(!commandSchema.safeParse(command).success);
+  assert(!clientMessageSchema.safeParse({ ...command, action: { type: "pause" } }).success);
+  assert(!clientMessageSchema.safeParse({ ...command, launch: { ...launch, velocity: [launch.velocity[0], [65, 0, 0, 0, 0, 0]] } }).success);
+  assert(!clientMessageSchema.safeParse({ ...command, launch: { ...launch, faces: [6, 6] } }).success);
+  assert(!clientMessageSchema.safeParse({ ...pulse, active: false, frame: firstFrame }).success);
+  for (const malformed of [
+    { t: -1 }, { aspect: 4 }, { dice: [firstFrame.dice[0]] },
+    { dice: [firstFrame.dice[0], [0, 0, 0, 0, 0, 0, 0, 0]] },
+    { dice: [firstFrame.dice[0], [9, 0, 0, 0, 0, 0, 1, 0]] },
+  ]) {
+    assert(!clientMessageSchema.safeParse({ ...pulse, frame: { ...firstFrame, ...malformed } }).success);
+  }
+});
+
+test("only the active roller can stream dice poses and launch once, without persisting or replaying them", async () => {
   const { maps } = JSON.parse(await readFile(new URL("../island-maps.json", import.meta.url), "utf8"));
   const host = await joined(await post("/api/rooms", { name: "房主", mapId: maps[0].id }));
   const members = [host];
@@ -281,8 +310,8 @@ test("only the active roller can signal shaking, without persisting or replaying
     members.push(await joined(await post(path(host.roomCode, "join"), { name, invite: host.invite })));
   }
   const peers: Peer[] = [];
-  const attach = (cookie?: string) => {
-    const peer = new Peer(host.roomCode, { gameId: host.gameId, tabId: randomUUID(), pendingIds: [] }, cookie);
+  const attach = (cookie?: string, autoSeen = true) => {
+    const peer = new Peer(host.roomCode, { gameId: host.gameId, tabId: randomUUID(), pendingIds: [] }, cookie, { autoSeen });
     peers.push(peer);
     return peer;
   };
@@ -306,7 +335,8 @@ test("only the active roller can signal shaking, without persisting or replaying
     const view = screen.view!;
     assert(view.phase === "roll" && view.actor === 0);
     const roller = attach(host.cookie);
-    assert((await roller.sync()).supportsShake);
+    const initial = await roller.sync();
+    assert(initial.supportsShake && initial.supportsDiceMotion);
     const pulse = { type: "shake", gameId: view.gameId, phaseId: view.phaseId, active: true } as const;
     const store = await storage(host.roomCode);
     const records = () => store.query("SELECT version, snapshot, (SELECT COUNT(*) FROM receipts) AS receipts, (SELECT COUNT(*) FROM events) AS events FROM room");
@@ -335,10 +365,50 @@ test("only the active roller can signal shaking, without persisting or replaying
     replacement.send(pulse);
     await move(replacement, { type: "resume" });
     assert.equal(gestures(screen).length, 2);
-    replacement.send(pulse);
-    const rolled = await move(replacement, { type: "roll" });
-    assert.equal(gestures(screen).length, 3);
+    const slow = attach(undefined, false);
+    const prior = await slow.sync();
+    const beforeStream = await records();
+    const start = { ...pulse, frame: firstFrame };
+    const secondFrame: ShakeFrame = { ...firstFrame, t: 180, dice: [firstFrame.dice[1], firstFrame.dice[0]] };
+    const next = { ...pulse, frame: secondFrame };
+    players[1].send(start);
+    roller.send(start);
+    screen.send(start);
+    replacement.send(start);
+    await until(() => gestures(screen).length >= 3 ? true : undefined, "first pose");
+    await delay(50);
+    replacement.send(start); // Repeated timestamp.
+    replacement.send(next);
+    for (const peer of [screen, ...players.slice(1), slow]) {
+      await until(() => gestures(peer).some(m => m.frame?.t === next.frame.t) ? true : undefined, "second pose");
+      assert.deepEqual(gestures(peer).filter(m => m.frame), [start, next].map(frame => ({ ...frame, seatId: 0 })));
+    }
+    assert.deepEqual(await records(), beforeStream);
+    const command = action(screen.view!, { type: "roll" });
+    const committed = await replacement.command({ ...command, launch });
+    assert(committed.ok);
+    const rolled = await screen.at(committed.version);
     assert(rolled.gameKind === "island" && rolled.roll && rolled.version === view.version + 3);
+    assert.equal(slow.view?.version, prior.view.version);
+    slow.send({ type: "seen", version: prior.view.version });
+    const launches = (peer: Peer) => peer.frames.flatMap(frame => frame.type === "snapshot" && frame.launch ? [frame.launch] : []);
+    for (const peer of [screen, ...players.slice(1), replacement, slow]) {
+      await peer.at(rolled.version);
+      assert.deepEqual(launches(peer), [launch]);
+    }
+    const [saved] = await store.query<{ fingerprint: string }>("SELECT fingerprint FROM receipts WHERE command_id = ?", command.id);
+    assert.deepEqual(JSON.parse(saved.fingerprint), command);
+    assert(!JSON.stringify(await records()).includes("velocity"));
+    assert.deepEqual(await replacement.command(command), committed);
+    assert.deepEqual(await replacement.command({ ...command, launch: { ...launch, t: 300 } }), committed);
+    const late = attach();
+    const sync = await late.sync();
+    assert.equal(sync.view.version, rolled.version);
+    assert(!("launch" in sync));
+    assert.deepEqual(gestures(late), []);
+    await move(replacement, { type: "pause" });
+    assert.deepEqual(launches(screen), [launch]);
+    assert.deepEqual(launches(late), []);
   } finally {
     peers.forEach(peer => peer.close());
   }

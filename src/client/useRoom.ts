@@ -2,9 +2,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { createStore, del, getMany, keys, set } from "idb-keyval";
 import type { SeatId } from "../shared/model";
 import type {
-  ClientMessage, Control, PlatformAction, PlatformCommand, PlatformView, Receipt, SeatSession, ServerMessage,
+  ClientMessage, Control, DiceLaunch, PlatformAction, PlatformCommand, PlatformView, Receipt, SeatSession, ServerMessage, ShakeFrame,
 } from "../shared/protocol";
 import { ERROR_MESSAGES, UNSUPPORTED_ROOM_MESSAGE } from "../shared/protocol";
+import { DiceTrack } from "./DiceTrack";
 import { roomApi, sessionFor } from "./http";
 
 type Connection = "connecting" | "ready" | "reconnecting";
@@ -15,6 +16,8 @@ interface RoomState {
   clockOffset: number;
   syncKey: number;
   shakingSeat: SeatId | null;
+  shakeTrack?: DiceTrack;
+  diceLaunch?: DiceLaunch;
   pending: boolean;
   message: string;
   credentialLost: boolean;
@@ -65,6 +68,8 @@ class RoomLink {
   private attempting = 0;
   private synced = false;
   private supportsShake = false;
+  private supportsDiceMotion = false;
+  private lastPulse = -Infinity;
   private shakeTimeout: number | undefined;
   private pending = new Map<string, StoredAction>();
   private persisting = false;
@@ -287,19 +292,24 @@ class RoomLink {
   }
 
   // Never persist or replay a gesture. Only the eventual roll is a game command.
-  sendShake(active: boolean) {
+  sendShake(active: boolean, frame?: ShakeFrame) {
     const { view, control } = this.state;
     if (!this.synced || !this.supportsShake || !control.write || (active && document.hidden) ||
         view?.gameKind !== "island" || view.viewer !== "player" || !view.you.actions.canRoll) return;
-    this.send({ type: "shake", gameId: view.gameId, phaseId: view.phaseId, active });
+    const now = performance.now();
+    if (active && !this.supportsDiceMotion && now - this.lastPulse < 950) return;
+    if (active && (this.socket?.bufferedAmount ?? 0) > 4096) return;
+    this.lastPulse = active ? now : -Infinity;
+    this.send({ type: "shake", gameId: view.gameId, phaseId: view.phaseId, active,
+      frame: this.supportsDiceMotion && active ? frame : undefined });
   }
 
   private clearShake = () => {
     window.clearTimeout(this.shakeTimeout);
-    if (this.state.shakingSeat !== null) this.update({ shakingSeat: null });
+    if (this.state.shakingSeat !== null) this.update({ shakingSeat: null, shakeTrack: undefined });
   };
 
-  private intake(view: PlatformView) {
+  private intake(view: PlatformView, launch?: DiceLaunch) {
     const prior = this.state.view;
     const gameId = this.session?.gameId ?? prior?.gameId ?? view.gameId;
     const gameKind = this.session?.gameKind ?? prior?.gameKind ?? view.gameKind;
@@ -313,7 +323,7 @@ class RoomLink {
     if (prior && view.version < prior.version) return;
     if (view.gameKind !== "island" || view.phase !== "roll" || view.pausedRemainingMs !== null ||
         view.phaseId !== prior?.phaseId || prior.gameKind !== "island" || view.roll?.id !== prior.roll?.id) this.clearShake();
-    this.update({ view, clockOffset: view.serverNow - Date.now() });
+    this.update({ view, clockOffset: view.serverNow - Date.now(), diceLaunch: launch });
   }
 
   private receive(message: ServerMessage) {
@@ -323,6 +333,7 @@ class RoomLink {
         this.attempting = 0;
         this.clearShake();
         this.supportsShake = message.supportsShake === true;
+        this.supportsDiceMotion = message.supportsDiceMotion === true;
         this.intake(message.view);
         this.synced = true;
         this.override = false;
@@ -334,7 +345,7 @@ class RoomLink {
       }
       case "snapshot":
         if (!this.synced) return;
-        this.intake(message.view);
+        this.intake(message.view, message.launch);
         this.updatePending();
         break;
       case "shake": {
@@ -345,7 +356,11 @@ class RoomLink {
         if (!message.active) return this.clearShake();
         window.clearTimeout(this.shakeTimeout);
         this.shakeTimeout = window.setTimeout(this.clearShake, 2600);
-        if (shakingSeat !== message.seatId) this.update({ shakingSeat: message.seatId });
+        const track = message.frame ? this.state.shakeTrack ?? new DiceTrack() : this.state.shakeTrack;
+        if (message.frame) track?.push(message.frame, performance.now());
+        if (shakingSeat !== message.seatId || track !== this.state.shakeTrack) {
+          this.update({ shakingSeat: message.seatId, shakeTrack: track });
+        }
         break;
       }
       case "receipt":
@@ -388,7 +403,7 @@ class RoomLink {
     for (const { command } of [...this.pending.values()].sort((a, b) => a.queuedAt - b.queuedAt)) this.send(command);
   }
 
-  sendAction = async (action: PlatformAction) => {
+  sendAction = async (action: PlatformAction, launch?: DiceLaunch) => {
     const { connection, view, control, pending } = this.state;
     if (connection !== "ready" || view?.viewer !== "player" || !control.write || pending ||
         this.persisting || this.pending.size > 0 || !this.outboxPrefix) return;
@@ -406,7 +421,10 @@ class RoomLink {
       await set(this.outboxPrefix + command.id, record, outbox);
       if (!this.stopped) {
         this.pending.set(command.id, record);
-        if (this.synced && this.state.control.write) this.send(command);
+        if (this.synced && this.state.control.write) {
+          // Keep the transient launch off disk and out of reconnect replays.
+          this.send(launch && this.supportsDiceMotion && action.type === "roll" ? { ...command, launch } : command);
+        }
       }
     } catch {
       this.update({ message: "未能保存待确认操作。请检查浏览器存储后重试。" });
@@ -422,7 +440,7 @@ class RoomLink {
 export function useRoom(roomCode: string, session: SeatSession | null) {
   const [state, setState] = useState(INITIAL);
   const ref = useRef<RoomLink | null>(null);
-  const sendShake = useCallback((active: boolean) => ref.current?.sendShake(active), []);
+  const sendShake = useCallback((active: boolean, frame?: ShakeFrame) => ref.current?.sendShake(active, frame), []);
   useEffect(() => {
     const link = new RoomLink(roomCode, session, setState);
     ref.current = link;
@@ -436,6 +454,7 @@ export function useRoom(roomCode: string, session: SeatSession | null) {
   return {
     ...state,
     sendShake,
+    sendRoll: (launch?: DiceLaunch) => void ref.current?.sendAction({ type: "roll" }, launch),
     sendAction: (action: PlatformAction) => void ref.current?.sendAction(action),
     reconnect: () => ref.current?.reconnect(),
     takeControl: () => ref.current?.reconnect(true),

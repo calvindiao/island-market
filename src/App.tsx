@@ -7,6 +7,7 @@ import { useRememberRoom } from "./client/recentRoom";
 import { HousePiece } from "./components/SeatEmblem";
 import { Home } from "./components/Home";
 import { BackgroundMusic } from "./components/BackgroundMusic";
+import { ResourceDeal } from "./components/ResourceDeal";
 import { useTableFeedback } from "./components/useTableFeedback";
 import { QuoteSummary } from "./components/TableMarket";
 import { TableDock, useTableSheet } from "./components/TableDock";
@@ -375,8 +376,8 @@ function GameTable({ code, map, view, room, session, recoveryKey }: {
 }) {
   const [build, setBuild] = useState<{ phaseId: number; mode: BuildMode | null } | null>(null);
   const [rollShortcut, setRollShortcut] = useState<HTMLButtonElement | null>(null);
-  const feedback = useTableFeedback(view, room.syncKey);
   const reduceMotion = useReducedMotion();
+  const feedback = useTableFeedback(view, room.syncKey, map, reduceMotion);
   const privateView = view.viewer === "player" ? view : null;
   const locked = !room.control.write || room.pending || room.connection !== "ready" || view.pausedRemainingMs !== null;
   const mode = build?.phaseId === view.phaseId ? build.mode : null;
@@ -412,7 +413,7 @@ function GameTable({ code, map, view, room, session, recoveryKey }: {
       }
     }
   }
-  const popup = useTableSheet(privateView);
+  const popup = useTableSheet(privateView, !!feedback.robberMove);
   function pick(kind: PickKind, id: string) {
     if (locked) return;
     const action: Action | null = kind === "tile" && choices.tiles?.includes(id)
@@ -437,6 +438,7 @@ function GameTable({ code, map, view, room, session, recoveryKey }: {
     <RoomMeta code={code} room={room} session={session} recoveryKey={recoveryKey} />
     <TurnBanner room={room} view={view} />
     {view.viewer === "public" && view.tableOffer && <QuoteSummary offer={view.tableOffer} seats={view.seats} />}
+    <ResourceDeal deal={feedback.deal} viewerSeat={privateView?.you.seatId} />
     <div id="table-roster">
       <Scoreboard view={view} gains={feedback.production?.gains} />
       {privateView && <button type="button" className="roster-open" aria-label="查看公开比分" aria-controls="table-sheet"
@@ -448,7 +450,7 @@ function GameTable({ code, map, view, room, session, recoveryKey }: {
           <div className="section-heading"><h2>{map.name}</h2><span>{map.tiles.length} 格 · {map.ports.length} 港</span></div>
           {pickHint && <p className="map-instruction" role="status">{pickHint}</p>}
           <IslandBoard map={map} buildings={view.buildings} roads={view.roads} robberTileId={view.robberTileId}
-            choices={choices} piece={feedback.piece} producing={feedback.production?.tiles}
+            robberMove={feedback.robberMove} choices={choices} piece={feedback.piece} producing={feedback.production?.tiles}
             productionStart={feedback.productionStart} onPick={pick} />
         </section>
       </div>
@@ -464,14 +466,14 @@ function GameTable({ code, map, view, room, session, recoveryKey }: {
               <h2>公开比分</h2><Scoreboard view={view} />
             </section>}
             <DicePanel roll={view.roll} roller={view.phase === "roll" ? playersName(view, view.actor) : view.roll ? playersName(view, view.roll.seatId) : undefined}
-              shortcut={rollShortcut} onShake={room.sendShake}
+              shortcut={rollShortcut} onShake={room.sendShake} shakeTrack={room.shakeTrack} launch={room.diceLaunch}
               shakingPlayer={room.shakingSeat == null ? undefined : playersName(view, room.shakingSeat)}
               canRoll={Boolean(actions?.canRoll)} disabled={locked}
               onLanded={id => {
                 feedback.onLanded(id);
                 // Leave the island visible for the harvest, without closing other sheets.
-                if (view.roll?.production?.tiles.length) popup.select(open => open === "dice" ? null : open);
-              }} onRoll={() => room.sendAction({ type: "roll" })} syncKey={room.syncKey} reducedMotion={reduceMotion} />
+                if (view.roll?.production?.tiles.length || view.phase === "robber") popup.select(open => open === "dice" ? null : open);
+              }} onRoll={room.sendRoll} syncKey={room.syncKey} reducedMotion={reduceMotion} />
             {privateView && <PlayerActions key={view.phaseId} view={privateView} locked={locked} send={room.sendAction}
               mode={mode} choose={choose} marketOpen={popup.sheet === "market"} />}
           </div>

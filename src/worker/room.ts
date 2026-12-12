@@ -5,7 +5,7 @@ import type { ActiveGame, GameSnapshot, RoomSetup } from "../platform/contracts"
 import { createGame, isUnsupportedSnapshot, restoreGame } from "../platform/games";
 import type { SeatId } from "../shared/model";
 import { clientMessageSchema, UNSUPPORTED_ROOM_MESSAGE } from "../shared/protocol";
-import type { ClientMessage, Control, PlatformCommand, Receipt, SeatSession, ServerMessage } from "../shared/protocol";
+import type { ClientMessage, Control, DiceLaunch, PlatformCommand, Receipt, SeatSession, ServerMessage } from "../shared/protocol";
 import { ruleInput } from "./security";
 
 export interface Env {
@@ -30,13 +30,16 @@ type SocketAttachment = {
   control: Control;
   sentVersion: number | null;
   seenVersion: number | null;
-  shake?: { phaseId: number; sentAt: number; active: boolean };
+  shake?: { phaseId: number; sentAt: number; active: boolean; frameTime?: number };
 };
 
 const FINISHED_ROOM_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 
 export class IslandRoom extends DurableObject<Env> {
   private latestGame: ActiveGame | null = null;
+  // A slow peer may still be acknowledging its previous snapshot when a roll
+  // commits. Keep one launch in memory only, never in the room or a replay.
+  private lastLaunch?: { gameId: string; rollId: string; version: number; at: number; launch: DiceLaunch };
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -286,7 +289,10 @@ export class IslandRoom extends DurableObject<Env> {
       } else if (message.type === "shake") {
         this.shake(socket, attachment, message);
       } else {
-        await this.command(socket, attachment, message);
+        // The visual supplement must not enter rule evaluation or the durable
+        // idempotency fingerprint, including when a retry omits the animation.
+        const { launch, ...command } = message;
+        await this.command(socket, attachment, command, launch);
       }
     } catch (cause) {
       if (isUnsupportedSnapshot(cause)) {
@@ -369,6 +375,7 @@ export class IslandRoom extends DurableObject<Env> {
       control,
       receipts,
       supportsShake: game.snapshot.gameKind === "island",
+      supportsDiceMotion: game.snapshot.gameKind === "island",
     });
     if (identity && control.write) this.demoteOtherTabs(socket, identity.seatId, control.generation);
   }
@@ -393,13 +400,16 @@ export class IslandRoom extends DurableObject<Env> {
     if (this.latestGame && this.latestGame.snapshot.version > version) this.publish(socket, attachment, this.latestGame);
   }
 
-  // Presence only. Keep the throttle on the connection, outside game history and receipts.
+  // Allow the live 20 Hz stream a little network jitter. Legacy presence
+  // pulses remain limited to two per second. Cancellation always gets through.
   private shake(socket: WebSocket, attachment: SocketAttachment, message: Extract<ClientMessage, { type: "shake" }>) {
     const { identity, control, shake } = attachment;
     if (!identity || !control.write) return;
     const now = Date.now();
     const previous = shake?.phaseId === message.phaseId ? shake : undefined;
-    if (message.active ? previous && now - previous.sentAt < 500 : !previous?.active) return;
+    const { frame } = message;
+    if (message.active ? previous && now - previous.sentAt < (frame ? 32 : 500) : !previous?.active) return;
+    if (frame && previous?.frameTime !== undefined && frame.t <= previous.frameTime) return;
 
     this.latestGame ??= this.readRoom()?.game ?? null;
     const view = this.latestGame?.project(null, now);
@@ -409,7 +419,10 @@ export class IslandRoom extends DurableObject<Env> {
     if (member?.seat_id !== identity.seatId || member.generation !== control.generation ||
         member.controller_tab !== attachment.tabId) return;
 
-    attachment.shake = { phaseId: view.phaseId, sentAt: message.active ? now : previous!.sentAt, active: message.active };
+    attachment.shake = {
+      phaseId: view.phaseId, sentAt: message.active ? now : previous!.sentAt,
+      active: message.active, frameTime: frame?.t,
+    };
     socket.serializeAttachment(attachment);
     for (const peer of this.ctx.getWebSockets()) {
       const target = peer.deserializeAttachment() as SocketAttachment | null;
@@ -426,7 +439,7 @@ export class IslandRoom extends DurableObject<Env> {
     ).toArray()[0];
   }
 
-  private async command(socket: WebSocket, attachment: SocketAttachment, command: PlatformCommand) {
+  private async command(socket: WebSocket, attachment: SocketAttachment, command: PlatformCommand, launch?: DiceLaunch) {
     const result = await this.ctx.storage.transaction(async (): Promise<{ receipt: Receipt; state?: ActiveGame } | null> => {
       const room = this.readRoom();
       if (!room) return null;
@@ -475,7 +488,16 @@ export class IslandRoom extends DurableObject<Env> {
     }
     // The output gate releases sends only after pending SQLite writes are durable.
     this.send(socket, { type: "receipt", receipt: result.receipt });
-    if (result.state) this.broadcast(result.state);
+    if (result.state) {
+      if (launch && command.action.type === "roll") {
+        const at = Date.now();
+        const view = result.state.project(null, at);
+        if (view.gameKind === "island" && view.roll) {
+          this.lastLaunch = { gameId: view.gameId, rollId: view.roll.id, version: view.version, at, launch };
+        }
+      }
+      this.broadcast(result.state);
+    }
   }
 
   // Called inside the same transaction as the command or alarm that advanced the snapshot.
@@ -552,6 +574,7 @@ export class IslandRoom extends DurableObject<Env> {
     });
     if (purged) {
       this.latestGame = null;
+      this.lastLaunch = undefined;
       for (const socket of this.ctx.getWebSockets()) this.closeSocket(socket, 4004, "Room expired");
     }
   }
@@ -574,9 +597,15 @@ export class IslandRoom extends DurableObject<Env> {
       this.closeSocket(socket, 4003, "Seat session changed");
       return;
     }
+    const now = Date.now();
+    const view = game.project(identity?.seatId ?? null, now);
+    const recent = this.lastLaunch;
+    const launch = recent && attachment.sentVersion < recent.version && now - recent.at < 2600 &&
+      view.gameKind === "island" && view.gameId === recent.gameId && view.roll?.id === recent.rollId
+      ? recent.launch : undefined;
     attachment.sentVersion = version;
     socket.serializeAttachment(attachment);
-    this.send(socket, { type: "snapshot", view: game.project(identity?.seatId ?? null, Date.now()) });
+    this.send(socket, { type: "snapshot", view, launch });
   }
 
   private send(socket: WebSocket, message: ServerMessage) {

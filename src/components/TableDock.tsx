@@ -10,10 +10,10 @@ const sheetNames = {
 type Sheet = keyof typeof sheetNames;
 type SelectSheet = (sheet: Sheet | null) => void;
 
-export function useTableSheet(view: PlayerView | null) {
+export function useTableSheet(view: PlayerView | null, movingRobber: boolean) {
   const [sheet, select] = useState<Sheet | null>(null);
   const { actions, marketOffer, offers } = view?.you ?? {};
-  const required = Boolean(actions?.discard || actions?.victims.length);
+  const required = Boolean(actions?.discard || (actions?.victims.length && !movingRobber));
   const regular = view?.phase === "action" && view.actor === view.you.seatId;
   const market = Boolean(actions?.canTrade || marketOffer || offers?.length);
   const body = useRef<HTMLDivElement>(null);
